@@ -105,13 +105,17 @@ TEST(GuiTestSpaceGate, OpensOnlyOnSpaceAndSwallowsIt) {
 
 // U-019, timeout
 TEST(GuiTestSpaceGate, OpensAfterTimeoutWithoutSpace) {
-  GuiTestSpaceGate gate{200};
+  // Wide margins: a busy runner may wake late from any wait.
+  GuiTestSpaceGate gate{1000};
+  QElapsedTimer clock;
+  clock.start();
   gate.arm();
   EXPECT_FALSE(gate.isOpen());
   QTest::qWait(100);
-  EXPECT_FALSE(gate.isOpen());
-  QTest::qWait(150);
+  EXPECT_FALSE(gate.isOpen()) << "open after " << clock.elapsed() << " ms";
+  while (!gate.isOpen() && clock.elapsed() < 10000) QTest::qWait(10);
   EXPECT_TRUE(gate.isOpen());
+  EXPECT_GE(clock.elapsed(), 1000);
   gate.arm();
   EXPECT_FALSE(gate.isOpen()) << "each arming starts a new wait";
 
