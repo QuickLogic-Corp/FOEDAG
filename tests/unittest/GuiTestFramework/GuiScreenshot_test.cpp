@@ -48,6 +48,17 @@ using namespace FOEDAG::GuiScreenshot;
 
 namespace {
 
+// Clears the GUI_TEST_FRAMEWORK_* variables a test sets, however the test
+// ends, so a failed ASSERT cannot leave them to the tests after it.
+struct FrameworkEnvGuard {
+  ~FrameworkEnvGuard() {
+    for (const char *name :
+         {"GUI_TEST_FRAMEWORK_GOLDEN", "GUI_TEST_FRAMEWORK_GOLDEN_DIR",
+          "GUI_TEST_FRAMEWORK_ARTIFACT_DIR", "GUI_TEST_FRAMEWORK_SHOW"})
+      qunsetenv(name);
+  }
+};
+
 QImage render(const QString &text) {
   QLabel label{text};
   label.setFixedSize(120, 30);
@@ -263,6 +274,7 @@ TEST(GuiScreenshot, DisplayModeReportsOnly) {
   QDir().mkpath(QFileInfo(goldenPath).absolutePath());
   ASSERT_TRUE(golden.save(goldenPath));
 
+  const FrameworkEnvGuard env;
   qputenv("GUI_TEST_FRAMEWORK_GOLDEN_DIR", (dir.path() + "/golden").toUtf8());
   qputenv("GUI_TEST_FRAMEWORK_ARTIFACT_DIR", (dir.path() + "/out").toUtf8());
   qputenv("GUI_TEST_FRAMEWORK_SHOW", "1");
@@ -289,9 +301,6 @@ TEST(GuiScreenshot, DisplayModeReportsOnly) {
   qunsetenv("GUI_TEST_FRAMEWORK_SHOW");
   EXPECT_TRUE(GuiTestRunner::startupError().isEmpty());
 
-  qunsetenv("GUI_TEST_FRAMEWORK_GOLDEN");
-  qunsetenv("GUI_TEST_FRAMEWORK_GOLDEN_DIR");
-  qunsetenv("GUI_TEST_FRAMEWORK_ARTIFACT_DIR");
   Tcl_DeleteInterp(interp);
 }
 
@@ -316,6 +325,7 @@ TEST(GuiScreenshot, ReportOnly) {
   sidecar.write(R"({"report_only": true})");
   sidecar.close();
 
+  const FrameworkEnvGuard env;
   qputenv("GUI_TEST_FRAMEWORK_GOLDEN_DIR", (dir.path() + "/golden").toUtf8());
   qputenv("GUI_TEST_FRAMEWORK_ARTIFACT_DIR", (dir.path() + "/out").toUtf8());
   Tcl_Interp *interp = Tcl_CreateInterp();
@@ -341,8 +351,6 @@ TEST(GuiScreenshot, ReportOnly) {
   EXPECT_NE(printed.find("REPORT-ONLY MATCH u023/step"), std::string::npos)
       << printed;
 
-  qunsetenv("GUI_TEST_FRAMEWORK_GOLDEN_DIR");
-  qunsetenv("GUI_TEST_FRAMEWORK_ARTIFACT_DIR");
   Tcl_DeleteInterp(interp);
 }
 
@@ -355,6 +363,7 @@ TEST(GuiScreenshot, RepeatableBytes) {
   label.setObjectName("u021Label");
   label.setFixedSize(120, 30);
   label.show();
+  const FrameworkEnvGuard env;
   qputenv("GUI_TEST_FRAMEWORK_GOLDEN_DIR", (dir.path() + "/golden").toUtf8());
   qputenv("GUI_TEST_FRAMEWORK_ARTIFACT_DIR", (dir.path() + "/out").toUtf8());
   qputenv("GUI_TEST_FRAMEWORK_GOLDEN", "update");
@@ -375,9 +384,6 @@ TEST(GuiScreenshot, RepeatableBytes) {
   for (const char *chunk : {"tIME", "tEXt", "zTXt", "iTXt"})
     EXPECT_FALSE(writes[0].contains(chunk)) << chunk;
 
-  qunsetenv("GUI_TEST_FRAMEWORK_GOLDEN");
-  qunsetenv("GUI_TEST_FRAMEWORK_GOLDEN_DIR");
-  qunsetenv("GUI_TEST_FRAMEWORK_ARTIFACT_DIR");
   Tcl_DeleteInterp(interp);
 }
 
@@ -385,6 +391,7 @@ TEST(GuiScreenshot, RepeatableBytes) {
 TEST(GuiScreenshot, ModalDialog) {
   QTemporaryDir dir;
   ASSERT_TRUE(dir.isValid());
+  const FrameworkEnvGuard env;
   qputenv("GUI_TEST_FRAMEWORK_GOLDEN_DIR", (dir.path() + "/golden").toUtf8());
   qputenv("GUI_TEST_FRAMEWORK_ARTIFACT_DIR", (dir.path() + "/out").toUtf8());
   qputenv("GUI_TEST_FRAMEWORK_GOLDEN", "update");
@@ -404,8 +411,5 @@ TEST(GuiScreenshot, ModalDialog) {
   const QImage shot{dir.path() + "/golden/" + platformDir() + "/s/x.png"};
   EXPECT_EQ(shot.size(), box.size() * box.devicePixelRatioF());
 
-  qunsetenv("GUI_TEST_FRAMEWORK_GOLDEN");
-  qunsetenv("GUI_TEST_FRAMEWORK_GOLDEN_DIR");
-  qunsetenv("GUI_TEST_FRAMEWORK_ARTIFACT_DIR");
   Tcl_DeleteInterp(interp);
 }
