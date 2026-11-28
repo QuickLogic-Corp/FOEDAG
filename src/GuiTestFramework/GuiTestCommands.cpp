@@ -277,13 +277,21 @@ bool waitUntil(const std::function<bool()> &condition, int timeoutMs,
     }
     if (elapsed.elapsed() < timeoutMs) return;
     if (nested) {
+      // This wait returns only after the loop running inside it ends.
       QWidget *modal = QApplication::activeModalWidget();
+      const QString inner =
+          modal ? QString("dialog '%1' (%2)")
+                      .arg(modal->windowTitle(), modal->objectName())
+                : QString("a nested event loop");
       GuiTestRunner::instance()->fail(
-          QString("%1: timed out after %2 ms while dialog '%3' (%4) is open")
-              .arg(what)
-              .arg(timeoutMs)
-              .arg(modal ? modal->windowTitle() : QString{},
-                   modal ? modal->objectName() : QString{}));
+          satisfied ? QString("%1: the condition held, but %2 did not end "
+                              "within %3 ms")
+                          .arg(what, inner)
+                          .arg(timeoutMs)
+                    : QString("%1: timed out after %2 ms while %3 is open")
+                          .arg(what)
+                          .arg(timeoutMs)
+                          .arg(inner));
     }
     loop.quit();
   });

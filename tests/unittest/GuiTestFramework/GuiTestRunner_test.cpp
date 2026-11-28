@@ -28,6 +28,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <QDialog>
 #include <QDockWidget>
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileDialog>
 #include <QIntValidator>
@@ -487,6 +488,28 @@ TEST(GuiTestCommands, StrictWarnLogsAFalseCheckAsFail) {
   EXPECT_EQ(out.str(),
             "FAIL: gui_warn {1 == 2}: false: known issue (evaluated: 1 == 2)\n");
   Tcl_DeleteInterp(interp);
+}
+
+// A wait whose condition holds inside a nested non-modal event loop can return
+// only after that loop ends; when it outlives the timeout, the failure says so.
+TEST(GuiTestCommandsDeathTest, WaitNamesANestedLoopThatOutlivesTheTimeout) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_EXIT(
+      {
+        std::cout.rdbuf(std::cerr.rdbuf());
+        Tcl_Interp *interp = Tcl_CreateInterp();
+        registerGuiTestCommands(interp);
+        Tcl_SetVar(interp, "started", "0", TCL_GLOBAL_ONLY);
+        QTimer::singleShot(50, [interp]() {
+          Tcl_SetVar(interp, "started", "1", TCL_GLOBAL_ONLY);
+          QEventLoop inner;
+          QTimer::singleShot(5000, &inner, &QEventLoop::quit);
+          inner.exec();
+        });
+        Tcl_Eval(interp, "gui_wait_for {$::started} -timeout 300");
+      },
+      testing::ExitedWithCode(1),
+      "the condition held, but a nested event loop did not end within 300 ms");
 }
 
 TEST(GuiTestScriptView, ShowsProgressByCommand) {
