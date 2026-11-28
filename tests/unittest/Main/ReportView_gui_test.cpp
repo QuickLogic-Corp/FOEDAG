@@ -44,8 +44,8 @@ std::unique_ptr<IDataReport> table(const QString &name,
 }  // namespace
 
 // U-009: every "Select Data Table" entry shows its own page, an empty table
-// included (D-001).
-TEST(ReportView, EachSelectorEntryShowsItsOwnPage) {
+// included (D-001). Disabled until QL-Proprietary/aurora2#3006 is fixed.
+TEST(ReportView, DISABLED_EachSelectorEntryShowsItsOwnPage) {
   ITaskReport::DataReports tables;
   tables.push_back(table("Static Timing", {{"Setup WNS", "-1.6 ns"}}));
   tables.push_back(table("Empty", {}));

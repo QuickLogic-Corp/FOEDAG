@@ -105,6 +105,7 @@ void FOEDAG::generateReport(const ITaskReport& report, QVBoxLayout* reportLayout
       // reportLayout->addWidget(
       //     new QLabel("No statistics data found to generate report."), 1,
       //     Qt::AlignTop);
+      reportTablesSelectionComboBox->addItem("No Tables Available");
       auto noData = new QLabel("No statistics data found to generate report.");
       noData->setObjectName("reportNoData");
       reportTablesStackedWidget->addWidget(noData);
