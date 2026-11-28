@@ -158,9 +158,12 @@ TEST(GuiScreenshot, MaskKeepsFirstColumns) {
   const QImage whole = capture(&table, {{&table, 0}}, {});
   EXPECT_EQ(QColor{whole.pixel(cell(1, 0))}, kMaskColor);
 
-  QLabel label{"not a table"};
+  QLabel label{"not a table", &table};
   label.setObjectName("plainLabel");
   label.show();
+  QLabel outside{"another window"};
+  outside.setObjectName("outsideLabel");
+  outside.show();
   Tcl_Interp *interp = Tcl_CreateInterp();
   registerGuiTestCommands(interp);
   EXPECT_EQ(Tcl_Eval(interp, "gui_screenshot s/x -widget maskedTable -keep-columns 1"),
@@ -170,6 +173,10 @@ TEST(GuiScreenshot, MaskKeepsFirstColumns) {
             TCL_ERROR);
   EXPECT_STREQ(Tcl_GetStringResult(interp),
                "gui_screenshot s/x: mask plainLabel: -keep-columns needs a table or tree");
+  EXPECT_EQ(Tcl_Eval(interp, "gui_screenshot s/x -widget maskedTable -mask outsideLabel"),
+            TCL_ERROR);
+  EXPECT_STREQ(Tcl_GetStringResult(interp),
+               "gui_screenshot s/x: mask outsideLabel is not inside the captured widget");
   Tcl_DeleteInterp(interp);
 }
 

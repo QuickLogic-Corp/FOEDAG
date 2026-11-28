@@ -1188,6 +1188,9 @@ int guiScreenshot(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
   for (const auto &[name, keep] : maskNames) {
     QWidget *mask = findWidget(name, {}, &error);
     if (!mask) return fail(interp, QString("%1: mask %2").arg(what, error));
+    if (mask != target && !target->isAncestorOf(mask))
+      return fail(interp, QString("%1: mask %2 is not inside the captured widget")
+                              .arg(what, name));
     if (keep && !qobject_cast<QTableView *>(mask) && !qobject_cast<QTreeView *>(mask))
       return fail(interp, QString("%1: mask %2: -keep-columns needs a table or tree")
                               .arg(what, name));
