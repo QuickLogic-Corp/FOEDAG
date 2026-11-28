@@ -316,6 +316,7 @@ jobs:
         echo && echo "git last log" && git log -1
 
     - name: Build
+      id: build
       run: |
         export QT_DIR="${QT_ROOT_DIR}"
         make -f Makefile.au install -j$(nproc)
@@ -326,11 +327,15 @@ jobs:
         make test -j$(nproc)
 
     - name: GUI scenarios
+      # Also when Test failed: the scenarios need only the build.
+      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       run: |
         export QT_DIR="${QT_ROOT_DIR}"
         make test/gui-scenarios
 
     - name: GUI recorder round trip
+      # Also when Test failed: the scenarios need only the build.
+      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       run: |
         export QT_DIR="${QT_ROOT_DIR}"
         make test/gui-record-roundtrip
