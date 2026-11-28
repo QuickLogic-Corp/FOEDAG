@@ -41,6 +41,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "Utils/FileUtils.h"
 #include "Utils/PathUtils.h"
 #include "gtest/gtest.h"
+#include "scope_guard/scope_guard.hpp"
 
 extern FOEDAG::Session *GlobalSession;
 
@@ -95,7 +96,9 @@ TEST(IPDialogBox, OutOfRangeValueIsRefused) {
   // Not deleted: ~Session expects a main window.
   auto session =
       new Session{nullptr, interp, nullptr, nullptr, nullptr, compiler, nullptr};
-  Session *previousSession = GlobalSession;
+  // Declared before the dialog, so it runs after the dialog is gone.
+  auto restoreSession = sg::make_scope_guard(
+      [previous = GlobalSession]() { GlobalSession = previous; });
   GlobalSession = session;
   std::vector<std::string> calls;
   interp->registerCmd("configure_ip", countConfigureIp, &calls, nullptr);
@@ -141,6 +144,4 @@ TEST(IPDialogBox, OutOfRangeValueIsRefused) {
                         "Reevaluate parameters before generating the IP."});
   EXPECT_EQ(calls.size(), callsBefore) << "no configure_ip is issued";
   EXPECT_TRUE(dialog.isVisible()) << "the dialog stays open";
-
-  GlobalSession = previousSession;
 }
