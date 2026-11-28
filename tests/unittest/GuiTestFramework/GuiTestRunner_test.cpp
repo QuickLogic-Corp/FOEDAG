@@ -404,7 +404,7 @@ TEST(GuiTestCommands, RightClickOpensMenuThatALaterLinePicksFrom) {
     picked = Tcl_Eval(interp, "gui_trigger_action actionAddIpToDesign");
   });
   pick.start(10);
-  QTimer::singleShot(5000, [&]() {
+  QTimer::singleShot(5000, &tree, [&]() {
     if (shown) shown->close();
   });
   ASSERT_EQ(Tcl_Eval(interp, "gui_click sourcesTree -item fifo -button right"),
