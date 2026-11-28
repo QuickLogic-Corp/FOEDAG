@@ -465,6 +465,10 @@ TEST(GuiTestCommands, WarnLogsAFalseCheckAndDoesNotFail) {
             "WARN: gui_warn {$x == 1}: false: known issue (evaluated: 2 == 1)\n");
   EXPECT_EQ(Tcl_Eval(interp, "gui_warn {$nosuch == 1}"), TCL_ERROR);
   EXPECT_EQ(Tcl_Eval(interp, "gui_assert {$x == 1}"), TCL_ERROR);
+  // The failure message must not run a command of the check a second time.
+  Tcl_Eval(interp, "set n 0; proc bump {} {incr ::n; return 0}");
+  EXPECT_EQ(Tcl_Eval(interp, "gui_assert {[bump] == 1}"), TCL_ERROR);
+  EXPECT_STREQ(Tcl_GetVar(interp, "n", TCL_GLOBAL_ONLY), "1");
   Tcl_DeleteInterp(interp);
 }
 

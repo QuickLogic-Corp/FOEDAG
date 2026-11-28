@@ -989,8 +989,12 @@ int check(Tcl_Interp *interp, const char *name, int argc, const char *argv[],
   if (argc == 3) *message += ": " + QString::fromUtf8(argv[2]);
   Tcl_Obj *source = Tcl_NewStringObj(argv[1], -1);
   Tcl_IncrRefCount(source);
-  if (Tcl_Obj *values = Tcl_SubstObj(interp, source, TCL_SUBST_ALL))
+  // Variables only: substituting [...] would run commands such as gui_click again.
+  if (Tcl_Obj *values = Tcl_SubstObj(interp, source, TCL_SUBST_VARIABLES)) {
+    Tcl_IncrRefCount(values);
     *message += QString(" (evaluated: %1)").arg(Tcl_GetString(values));
+    Tcl_DecrRefCount(values);
+  }
   Tcl_DecrRefCount(source);
   return succeed(interp);
 }
