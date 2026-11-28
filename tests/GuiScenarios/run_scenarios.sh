@@ -80,6 +80,11 @@ case "$GUI_TEST_FRAMEWORK_TARGET_BIN" in
 esac
 echo "binary: $binary"
 here=$(cd "$(dirname "$0")" && pwd)
+# Each run starts in its own dir, so make a relative golden dir absolute now.
+case "${GUI_TEST_FRAMEWORK_GOLDEN_DIR:-}" in
+  "" | /* | [A-Za-z]:*) ;;
+  *) GUI_TEST_FRAMEWORK_GOLDEN_DIR=$PWD/$GUI_TEST_FRAMEWORK_GOLDEN_DIR ;;
+esac
 if [ $# -eq 0 ]; then set -- "$here"/*.tcl; fi
 out=${GUI_TEST_FRAMEWORK_OUT_DIR:-$PWD/gui-scenarios}
 mkdir -p "$out"
