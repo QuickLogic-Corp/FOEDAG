@@ -48,6 +48,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "Compiler/TclInterpreterHandler.h"
 #include "Compiler/WorkerThread.h"
 #include "CompilerDefines.h"
+#include "GuiTestFramework/GuiTestMode.h"
 #include "IPGenerate/IPCatalogBuilder.h"
 #include "Log.h"
 #include "Main/Settings.h"
@@ -2734,8 +2735,8 @@ void Compiler::SetEnvironmentVariable(const std::string variable,
 
 std::string Compiler::getQtPlatformPluginFor(bool gui) {
   if (!gui) return "offscreen";
-  // A GUI test runs aurora offscreen, often with no X server: the VPR viewer follows it.
-  if (qgetenv("QT_QPA_PLATFORM") == "offscreen") return "offscreen";
+  // A replay runs aurora offscreen, often with no X server: the VPR viewer follows it.
+  if (GuiTestMode::isActive() && !GuiTestMode::isDisplayMode()) return "offscreen";
 #ifdef __linux__
   // Avoid Wayland: the GUI needs X11 on Ubuntu 22.04+ Wayland sessions.
   return "xcb";

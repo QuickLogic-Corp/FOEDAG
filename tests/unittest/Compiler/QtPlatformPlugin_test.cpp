@@ -34,9 +34,14 @@ TEST(QtPlatformPlugin, NoDisplayIsOffscreen) {
   EXPECT_EQ(Compiler::getQtPlatformPluginFor(false), "offscreen");
 }
 
-TEST(QtPlatformPlugin, ViewerFollowsOffscreenAurora) {
+// Outside a replay, an offscreen QT_QPA_PLATFORM does not decide the viewer's.
+TEST(QtPlatformPlugin, OffscreenEnvironmentAloneKeepsTheViewer) {
   PlatformEnv env("offscreen");
-  EXPECT_EQ(Compiler::getQtPlatformPluginFor(true), "offscreen");
+#ifdef __linux__
+  EXPECT_EQ(Compiler::getQtPlatformPluginFor(true), "xcb");
+#else
+  EXPECT_EQ(Compiler::getQtPlatformPluginFor(true), "");
+#endif
 }
 
 TEST(QtPlatformPlugin, ViewerWithDisplay) {
