@@ -108,6 +108,40 @@ class GuiRecorderTest : public ::testing::Test {
 
 }  // namespace
 
+// A device that takes the first `room` bytes, then refuses, as a full disk does.
+class FullDevice : public QBuffer {
+ public:
+  explicit FullDevice(qint64 room) : m_room{room} {}
+
+ protected:
+  qint64 writeData(const char *data, qint64 size) override {
+    if (QBuffer::size() + size > m_room) {
+      setErrorString("No space left on device");
+      return -1;
+    }
+    return QBuffer::writeData(data, size);
+  }
+
+ private:
+  qint64 m_room;
+};
+
+// A failed write is reported, and nothing after it is written.
+TEST(GuiRecorderWrite, ReportsAFailedWriteAndStops) {
+  FullDevice device{20};  // room for the header line only
+  device.open(QIODevice::WriteOnly);
+  std::ostringstream err;
+  std::streambuf *saved = std::cerr.rdbuf(err.rdbuf());
+  GuiRecorder *r = GuiRecorder::instance();
+  r->start(&device);
+  r->stop();
+  std::cerr.rdbuf(saved);
+  EXPECT_EQ(device.data().toStdString(), "# gui-test: sync\n");
+  EXPECT_EQ(err.str(),
+            "ERROR: recorder: cannot write the recording (No space left on "
+            "device); it ends before: gui_start\n");
+}
+
 // U-011: each widget type maps to its command.
 TEST_F(GuiRecorderTest, WidgetTypesMapToCommands) {
   auto button = add(new QPushButton("Run"), "runButton");

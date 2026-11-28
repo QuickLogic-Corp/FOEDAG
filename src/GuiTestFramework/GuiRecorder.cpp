@@ -358,6 +358,7 @@ void GuiRecorder::stop() {
   m_scenario = "recording";
   m_checkpoints = 0;
   m_nextToWrite = 0;
+  m_writeFailed = false;
   m_seq = m_writtenSeq = 0;
   m_lastActionAt = 0;
   m_projectDir.clear();
@@ -543,9 +544,19 @@ void GuiRecorder::showPending() {
 }
 
 void GuiRecorder::writeLine(const QString &line) {
-  if (!m_out) return;
-  m_out->write((line + "\n").toUtf8());
-  if (m_file) m_file->flush();
+  if (!m_out || m_writeFailed) return;
+  const QByteArray data = (line + "\n").toUtf8();
+  if (m_out->write(data) != data.size() || (m_file && !m_file->flush())) {
+    // Stop here, so the preview never shows lines the file lacks.
+    m_writeFailed = true;
+    const QString error =
+        QString("ERROR: recorder: cannot write the recording (%1); it ends "
+                "before: %2")
+            .arg(m_out->errorString(), line);
+    std::cerr << error.toStdString() << std::endl;
+    if (m_preview) m_preview->append("# " + error);
+    return;
+  }
   if (m_preview) m_preview->append(line);
 }
 

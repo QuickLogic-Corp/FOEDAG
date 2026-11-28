@@ -151,6 +151,7 @@ class GuiRecorder : public QObject {
   QList<OpenFrame> m_frames;  // innermost last
   QList<Entry> m_entries;
   int m_nextToWrite{0};
+  bool m_writeFailed{false};
   int m_nextFrameId{1};
   // A user's press on m_pressed moved focus from m_unfocused; the frame
   // m_pressFrame stands for that press until the press itself arrives.
