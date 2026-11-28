@@ -131,6 +131,8 @@ GuiTestRunner::StrictWait::~StrictWait() {
 }
 
 void GuiTestRunner::run(Tcl_Interp *interp, const QString &file) {
+  // A second run would start its own event loop and never return to this one.
+  if (m_interp) fail("gui_test_run: a run is already active");
   m_interp = interp;
   m_file = file;
   if (const QString error = startupError(); !error.isEmpty()) fail(error);
