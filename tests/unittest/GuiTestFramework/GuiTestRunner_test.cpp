@@ -448,6 +448,19 @@ TEST(GuiTestCommands, RightClickRequestsContextMenu) {
 // The script view grays finished commands, highlights running ones (all lines
 // of a command that spans several), marks the next one, lists each line's
 // screenshots, and is no test target.
+// gui_select refuses a -column that is not a column number.
+TEST(GuiTestCommands, SelectRefusesABadColumn) {
+  Tcl_Interp *interp = Tcl_CreateInterp();
+  registerGuiTestCommands(interp);
+  for (const char *column : {"x", "-1"}) {
+    const std::string command = std::string("gui_select tree item -column ") + column;
+    EXPECT_EQ(Tcl_Eval(interp, command.c_str()), TCL_ERROR) << column;
+    EXPECT_STREQ(Tcl_GetStringResult(interp),
+                 "gui_select tree: -column expects a column number");
+  }
+  Tcl_DeleteInterp(interp);
+}
+
 // gui_warn logs a false check and lets the run go on; it still fails on an
 // expression it cannot evaluate, which is a script error.
 TEST(GuiTestCommands, WarnLogsAFalseCheckAndDoesNotFail) {

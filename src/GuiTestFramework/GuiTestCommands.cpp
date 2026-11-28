@@ -761,7 +761,11 @@ int guiSelect(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
     return fail(interp, "usage: gui_select <objName> <itemText> [-column n]");
   const QString name = o.positional.at(0);
   const QString item = o.positional.at(1);
-  const int column = o.values.value("-column", "0").toInt();
+  bool columnOk{false};
+  const int column = o.values.value("-column", "0").toInt(&columnOk);
+  if (!columnOk || column < 0)
+    return fail(interp, QString("gui_select %1: -column expects a column number")
+                            .arg(name));
   QWidget *w = findWidgetToAct(name, &error);
   if (!w) return fail(interp, QString("gui_select %1: %2").arg(name, error));
   if (!w->isEnabled())
