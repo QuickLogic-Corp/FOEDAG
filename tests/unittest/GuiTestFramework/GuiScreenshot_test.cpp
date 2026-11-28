@@ -192,8 +192,8 @@ TEST(GuiScreenshot, Tolerance) {
   const int strict = countDifferences(reference, nudged, 0);
   EXPECT_EQ(strict, 5);
   EXPECT_GT(strict, 0) << "fails at the 0/0 default";
-  EXPECT_LE(countDifferences(reference, nudged, 2), 5)
-      << "passes with tol=2, max_diff_pixels=5";
+  EXPECT_EQ(countDifferences(reference, nudged, 2), 0)
+      << "a change of 2 is within tol=2";
   EXPECT_EQ(countDifferences(reference, reference.copy(0, 0, 10, 10), 0), -1)
       << "a size difference is reported apart";
 }
