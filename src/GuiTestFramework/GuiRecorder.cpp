@@ -609,6 +609,14 @@ void GuiRecorder::watch(QWidget *widget) {
       if (last.isValid() && last.toString() == edit->text()) return;
       edit->setProperty(recorded, edit->text());
       QWidget *owner = namedOwner(edit);
+      if (edit->echoMode() != QLineEdit::Normal) {
+        const QString name = owner->objectName().isEmpty()
+                                 ? QString(owner->metaObject()->className())
+                                 : owner->objectName();
+        offer(edit, {"# " + name + ": a hidden field, its text is not recorded"},
+              false, {}, {}, true);
+        return;
+      }
       if (owner->objectName().isEmpty()) {
         offer(edit, {}, false, unrecordedText(owner, edit->text()));
         return;

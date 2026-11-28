@@ -482,6 +482,20 @@ TEST_F(GuiRecorderTest, ClearedFieldIsRecorded) {
   EXPECT_EQ(lines(), join({"gui_set_text nameEdit {}"}));
 }
 
+// A password field's text is never written to the recording.
+TEST_F(GuiRecorderTest, HiddenFieldTextIsNotRecorded) {
+  auto edit = add(new QLineEdit, "passwordEdit");
+  edit->setEchoMode(QLineEdit::Password);
+  window.show();
+  record();
+
+  QTest::keyClicks(edit, "secret");
+  QTest::keyClick(edit, Qt::Key_Return);
+  EXPECT_EQ(lines(),
+            join({"# passwordEdit: a hidden field, its text is not recorded"}));
+  EXPECT_FALSE(buffer.data().contains("secret"));
+}
+
 // A field that finishes invalid text on losing focus, and warns in a modal
 // box when it does, as the IP Configurator's fields do.
 class WarningField : public QLineEdit {
