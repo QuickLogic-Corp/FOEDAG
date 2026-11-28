@@ -130,11 +130,25 @@ bool settle(QWidget *widget, const QList<Mask> &maskWidgets,
             const QList<QRect> &maskRects, int timeoutMs, QImage *image) {
   QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
   QCoreApplication::processEvents();
+  // The event loops below can delete a dock or dialog that is being grabbed.
+  const QPointer<QWidget> target{widget};
+  auto gone = [&]() {
+    return !target || std::any_of(maskWidgets.begin(), maskWidgets.end(),
+                                  [](const Mask &m) { return !m.widget; });
+  };
+  if (gone()) {
+    *image = {};
+    return false;
+  }
   QElapsedTimer elapsed;
   elapsed.start();
   QImage previous = capture(widget, maskWidgets, maskRects);
   while (true) {
     wait(kSettlePollMs);
+    if (gone()) {
+      *image = {};
+      return false;
+    }
     QImage current = capture(widget, maskWidgets, maskRects);
     if (current == previous && !settling(widget)) {
       *image = current;

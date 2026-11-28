@@ -229,6 +229,24 @@ TEST(GuiScreenshot, Settle) {
   EXPECT_FALSE(settle(&pending, {}, {}, 500, &image)) << "reported as unstable";
 }
 
+// A widget or mask deleted while settle waits ends it with a null image,
+// not a grab of freed memory.
+TEST(GuiScreenshot, SettleStopsWhenAWidgetIsDeleted) {
+  QImage image;
+  auto target = new Flicker{-1};
+  target->show();
+  QTimer::singleShot(150, target, [target]() { target->deleteLater(); });
+  EXPECT_FALSE(settle(target, {}, {}, kDefaultSettleMs, &image));
+  EXPECT_TRUE(image.isNull());
+
+  Flicker parent{-1};
+  auto mask = new QLabel{"mask", &parent};
+  parent.show();
+  QTimer::singleShot(150, mask, [mask]() { mask->deleteLater(); });
+  EXPECT_FALSE(settle(&parent, {{mask, 0}}, {}, kDefaultSettleMs, &image));
+  EXPECT_TRUE(image.isNull());
+}
+
 // U-020: display mode reports a mismatch without failing; gen-goldens mode is
 // refused.
 TEST(GuiScreenshot, DisplayModeReportsOnly) {

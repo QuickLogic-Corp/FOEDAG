@@ -23,6 +23,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <QColor>
 #include <QImage>
 #include <QList>
+#include <QPointer>
 #include <QRect>
 #include <QString>
 
@@ -50,7 +51,7 @@ Sidecar readSidecar(const QString &path, QString *error);
 // A widget to fill. On an item view, keepColumns > 0 leaves its first columns,
 // their header cells and the row numbers unfilled.
 struct Mask {
-  QWidget *widget{nullptr};
+  QPointer<QWidget> widget;
   int keepColumns{0};
 };
 
@@ -61,7 +62,8 @@ QImage capture(QWidget *widget, const QList<Mask> &maskWidgets,
 // Grabs until two grabs in a row are identical and no visible widget in it
 // has the property guiTestSettling set to true, which a widget sets while a
 // deferred update of its look is pending. False if that does not happen
-// before the timeout expires ("unstable").
+// before the timeout expires ("unstable"). False with a null image if the
+// widget or a mask is deleted meanwhile.
 bool settle(QWidget *widget, const QList<Mask> &maskWidgets,
             const QList<QRect> &maskRects, int timeoutMs, QImage *image);
 

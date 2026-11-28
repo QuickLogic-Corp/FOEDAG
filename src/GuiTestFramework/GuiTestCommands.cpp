@@ -1210,11 +1210,14 @@ int guiScreenshot(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
 
   QImage image;
   if (!GuiScreenshot::settle(target, masks, sidecar.masks,
-                             GuiScreenshot::kDefaultSettleMs, &image))
+                             GuiScreenshot::kDefaultSettleMs, &image)) {
+    if (image.isNull())
+      return fail(interp, what + ": the widget or a mask was closed while settling");
     return fail(interp, QString("%1: unstable: the image still changed after "
                                 "%2 ms")
                             .arg(what)
                             .arg(GuiScreenshot::kDefaultSettleMs));
+  }
   QString artifacts = qEnvironmentVariable("GUI_TEST_FRAMEWORK_ARTIFACT_DIR");
   if (artifacts.isEmpty()) artifacts = QDir::currentPath() + "/screenshots";
   const QString capture = QString("%1/%2.png").arg(artifacts, id);
