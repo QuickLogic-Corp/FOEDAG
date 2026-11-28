@@ -42,22 +42,21 @@ extern "C" {
 #include "GuiTestFramework/GuiTestCommands.h"
 #include "GuiTestFramework/GuiTestRunner.h"
 #include "gtest/gtest.h"
+#include "scope_guard/scope_guard.hpp"
 
 using namespace FOEDAG;
 using namespace FOEDAG::GuiScreenshot;
 
 namespace {
 
-// Clears the GUI_TEST_FRAMEWORK_* variables a test sets, however the test
-// ends, so a failed ASSERT cannot leave them to the tests after it.
-struct FrameworkEnvGuard {
-  ~FrameworkEnvGuard() {
-    for (const char *name :
-         {"GUI_TEST_FRAMEWORK_GOLDEN", "GUI_TEST_FRAMEWORK_GOLDEN_DIR",
-          "GUI_TEST_FRAMEWORK_ARTIFACT_DIR", "GUI_TEST_FRAMEWORK_SHOW"})
-      qunsetenv(name);
-  }
-};
+// The GUI_TEST_FRAMEWORK_* variables these tests set. Tests clear them from a
+// scope guard, so a failed ASSERT cannot leave them to the tests after it.
+void clearFrameworkEnv() {
+  for (const char *name :
+       {"GUI_TEST_FRAMEWORK_GOLDEN", "GUI_TEST_FRAMEWORK_GOLDEN_DIR",
+        "GUI_TEST_FRAMEWORK_ARTIFACT_DIR", "GUI_TEST_FRAMEWORK_SHOW"})
+    qunsetenv(name);
+}
 
 QImage render(const QString &text) {
   QLabel label{text};
@@ -274,7 +273,7 @@ TEST(GuiScreenshot, DisplayModeReportsOnly) {
   QDir().mkpath(QFileInfo(goldenPath).absolutePath());
   ASSERT_TRUE(golden.save(goldenPath));
 
-  const FrameworkEnvGuard env;
+  auto clearEnv = sg::make_scope_guard([] { clearFrameworkEnv(); });
   qputenv("GUI_TEST_FRAMEWORK_GOLDEN_DIR", (dir.path() + "/golden").toUtf8());
   qputenv("GUI_TEST_FRAMEWORK_ARTIFACT_DIR", (dir.path() + "/out").toUtf8());
   qputenv("GUI_TEST_FRAMEWORK_SHOW", "1");
@@ -325,7 +324,7 @@ TEST(GuiScreenshot, ReportOnly) {
   sidecar.write(R"({"report_only": true})");
   sidecar.close();
 
-  const FrameworkEnvGuard env;
+  auto clearEnv = sg::make_scope_guard([] { clearFrameworkEnv(); });
   qputenv("GUI_TEST_FRAMEWORK_GOLDEN_DIR", (dir.path() + "/golden").toUtf8());
   qputenv("GUI_TEST_FRAMEWORK_ARTIFACT_DIR", (dir.path() + "/out").toUtf8());
   Tcl_Interp *interp = Tcl_CreateInterp();
@@ -363,7 +362,7 @@ TEST(GuiScreenshot, RepeatableBytes) {
   label.setObjectName("u021Label");
   label.setFixedSize(120, 30);
   label.show();
-  const FrameworkEnvGuard env;
+  auto clearEnv = sg::make_scope_guard([] { clearFrameworkEnv(); });
   qputenv("GUI_TEST_FRAMEWORK_GOLDEN_DIR", (dir.path() + "/golden").toUtf8());
   qputenv("GUI_TEST_FRAMEWORK_ARTIFACT_DIR", (dir.path() + "/out").toUtf8());
   qputenv("GUI_TEST_FRAMEWORK_GOLDEN", "update");
@@ -391,7 +390,7 @@ TEST(GuiScreenshot, RepeatableBytes) {
 TEST(GuiScreenshot, ModalDialog) {
   QTemporaryDir dir;
   ASSERT_TRUE(dir.isValid());
-  const FrameworkEnvGuard env;
+  auto clearEnv = sg::make_scope_guard([] { clearFrameworkEnv(); });
   qputenv("GUI_TEST_FRAMEWORK_GOLDEN_DIR", (dir.path() + "/golden").toUtf8());
   qputenv("GUI_TEST_FRAMEWORK_ARTIFACT_DIR", (dir.path() + "/out").toUtf8());
   qputenv("GUI_TEST_FRAMEWORK_GOLDEN", "update");
