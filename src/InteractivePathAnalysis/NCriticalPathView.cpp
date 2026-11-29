@@ -86,6 +86,12 @@ NCriticalPathView::NCriticalPathView(QWidget* parent)
       m_bnExpandCollapse->setIcon(QIcon(":/down-arrow.png"));
       m_isCollapsed = false;
     } else {
+      // A click on a segment schedules a scroll to it, which would expand its
+      // path again; moving the current row up to the path cancels that.
+      QModelIndex path = currentIndex();
+      while (path.parent().isValid()) path = path.parent();
+      if (path != currentIndex())
+        selectionModel()->setCurrentIndex(path, QItemSelectionModel::NoUpdate);
       collapseAll();
       m_bnExpandCollapse->setIcon(QIcon(":/next.png"));
       m_isCollapsed = true;

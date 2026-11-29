@@ -22,6 +22,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <QApplication>
 #include <QFile>
+#include <QPushButton>
 #include <QScrollBar>
 #include <QSignalSpy>
 #include <QTest>
@@ -75,4 +76,38 @@ TEST(NCriticalPathView, ExpandSoonAfterAClickDoesNotScroll) {
   QTest::qWait(QApplication::doubleClickInterval() + 400);
   EXPECT_EQ(view.verticalScrollBar()->value(), scrolled);
   EXPECT_TRUE(view.selectionModel()->isSelected(sixth));
+}
+
+// A segment is clicked, then collapse-all comes within the double-click
+// interval, as gui_click does in a replay. The click's delayed scroll to the
+// segment must not expand its path again.
+TEST(NCriticalPathView, CollapseAllSoonAfterASegmentClickStaysCollapsed) {
+  NCriticalPathView view;
+  QFile file(":/InteractivePathAnalysis/data/report_timing.setup.rpt.sample");
+  ASSERT_TRUE(file.open(QIODevice::ReadOnly | QIODevice::Text));
+  QSignalSpy loaded(&view, &NCriticalPathView::dataLoaded);
+  emit view.loadFromString(QString::fromUtf8(file.readAll()));
+  ASSERT_TRUE(loaded.wait(10000));
+  view.resize(800, 600);
+  view.show();
+  ASSERT_TRUE(QTest::qWaitForWindowExposed(&view));
+
+  const QModelIndex first = pathRow(view.model(), 1);
+  ASSERT_TRUE(first.isValid() && view.model()->hasChildren(first));
+  QTest::mouseClick(view.viewport(), Qt::RightButton, {},
+                    view.visualRect(first).center());
+  ASSERT_TRUE(view.isExpanded(first));
+  QTest::qWait(QApplication::doubleClickInterval() + 400);
+
+  const QModelIndex segment = view.model()->index(0, 0, first);
+  ASSERT_TRUE(view.viewport()->rect().contains(view.visualRect(segment)));
+  QTest::mouseClick(view.viewport(), Qt::LeftButton, {},
+                    view.visualRect(segment).center());
+  auto *expandCollapse = view.findChild<QPushButton *>("ipaExpandButton");
+  ASSERT_NE(expandCollapse, nullptr);
+  expandCollapse->click();
+  expandCollapse->click();
+  ASSERT_FALSE(view.isExpanded(first));
+  QTest::qWait(QApplication::doubleClickInterval() + 400);
+  EXPECT_FALSE(view.isExpanded(first));
 }
