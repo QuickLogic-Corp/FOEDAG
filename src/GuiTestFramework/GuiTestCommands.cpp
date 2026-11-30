@@ -1215,6 +1215,17 @@ int guiScreenshot(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
 
   const QString goldenRoot =
       qEnvironmentVariable("GUI_TEST_FRAMEWORK_GOLDEN_DIR");
+  if (qEnvironmentVariable("GUI_TEST_FRAMEWORK_SCREENSHOTS") == "off") {
+    if (!goldenRoot.isEmpty())
+      return fail(interp, what + ": GUI_TEST_FRAMEWORK_SCREENSHOTS=off, but "
+                                 "GUI_TEST_FRAMEWORK_GOLDEN_DIR is set");
+    // The capture's wait runs pending events; the next step sees that state.
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QCoreApplication::processEvents();
+    std::cout << "SKIP " << id.toStdString() << ": screenshots are off"
+              << std::endl;
+    return succeed(interp);
+  }
   const QString golden = QString("%1/%2/%3.png")
                              .arg(goldenRoot, GuiScreenshot::platformDir(), id);
   GuiScreenshot::Sidecar sidecar;

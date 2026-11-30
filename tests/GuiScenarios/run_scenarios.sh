@@ -19,7 +19,8 @@
 # GUI_TEST_FRAMEWORK_GOLDEN_DIR turns the screenshot gate on; without it,
 # screenshots are only saved. Negative scripts always use golden/ here, whose
 # goldens fail on any machine. GUI_TEST_FRAMEWORK_GOLDEN=update (gen-goldens mode)
-# skips negative scripts.
+# skips negative scripts. GUI_TEST_FRAMEWORK_SCREENSHOTS=off takes no screenshot,
+# except in negative scripts.
 set -u
 
 platform=(env QT_QPA_PLATFORM=offscreen)
@@ -114,7 +115,7 @@ run() {
     AURORA_IMAGE_DOCKER_SCRIPTS_DIR="$dir/eula" XDG_CONFIG_HOME="$dir/config" \
       HOME="$dir/home" USERPROFILE="$dir/home" \
       AURORA2_DEVICE_DATA_DIR= AURORA2_DEVICE_DATA_PATH= \
-      GUI_TEST_FRAMEWORK_GOLDEN_DIR="$golden" \
+      GUI_TEST_FRAMEWORK_GOLDEN_DIR="$golden" GUI_TEST_FRAMEWORK_SCREENSHOTS="$screenshots" \
       GUI_TEST_FRAMEWORK_TRACE=$([ $roundtrip -eq 1 ] && echo "$dir/actions.trace") \
       "${platform[@]}" $limit "$binary" "$@" 2>&1 |
       if [ $interactive -eq 1 ] || [ $debug -eq 1 ]; then tee "$dir/replay.log"; else cat > "$dir/replay.log"; fi
@@ -138,7 +139,9 @@ for scenario in "$@"; do
     continue
   fi
   golden=${GUI_TEST_FRAMEWORK_GOLDEN_DIR:-}
-  [ $negative -eq 1 ] && golden=$here/golden
+  screenshots=${GUI_TEST_FRAMEWORK_SCREENSHOTS:-}
+  # A negative scenario checks the gate itself, so it always takes its screenshots.
+  [ $negative -eq 1 ] && golden=$here/golden && screenshots=
 
   reason=""
   if [ $roundtrip -eq 1 ]; then

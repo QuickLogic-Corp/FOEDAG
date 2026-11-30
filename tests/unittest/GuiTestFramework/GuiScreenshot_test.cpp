@@ -54,7 +54,8 @@ namespace {
 void clearFrameworkEnv() {
   for (const char *name :
        {"GUI_TEST_FRAMEWORK_GOLDEN", "GUI_TEST_FRAMEWORK_GOLDEN_DIR",
-        "GUI_TEST_FRAMEWORK_ARTIFACT_DIR", "GUI_TEST_FRAMEWORK_SHOW"})
+        "GUI_TEST_FRAMEWORK_ARTIFACT_DIR", "GUI_TEST_FRAMEWORK_SHOW",
+        "GUI_TEST_FRAMEWORK_SCREENSHOTS"})
     qunsetenv(name);
 }
 
@@ -300,6 +301,50 @@ TEST(GuiScreenshot, DisplayModeReportsOnly) {
   qunsetenv("GUI_TEST_FRAMEWORK_SHOW");
   EXPECT_TRUE(GuiTestRunner::startupError().isEmpty());
 
+  Tcl_DeleteInterp(interp);
+}
+
+// U-024: with screenshots off, gui_screenshot still checks the widget, but takes
+// no picture: no wait for a screen that keeps changing, and no PNG (REQ-011).
+TEST(GuiScreenshot, OffChecksTheWidgetButTakesNoPicture) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  Flicker flicker{-1};
+  flicker.setObjectName("u024Flicker");
+  flicker.show();
+
+  auto clearEnv = sg::make_scope_guard([] { clearFrameworkEnv(); });
+  qputenv("GUI_TEST_FRAMEWORK_SCREENSHOTS", "off");
+  qputenv("GUI_TEST_FRAMEWORK_ARTIFACT_DIR", (dir.path() + "/out").toUtf8());
+  Tcl_Interp *interp = Tcl_CreateInterp();
+  registerGuiTestCommands(interp);
+  std::ostringstream out;
+  std::streambuf *old = std::cout.rdbuf(out.rdbuf());
+  QElapsedTimer clock;
+  clock.start();
+  const int code =
+      Tcl_Eval(interp, "gui_screenshot u024/step -widget u024Flicker");
+  const qint64 ms = clock.elapsed();
+  std::cout.rdbuf(old);
+  EXPECT_EQ(code, TCL_OK) << Tcl_GetStringResult(interp);
+  EXPECT_LT(ms, kDefaultSettleMs / 2) << "it waited for the screen to settle";
+  EXPECT_NE(out.str().find("SKIP u024/step: screenshots are off"),
+            std::string::npos)
+      << out.str();
+  EXPECT_FALSE(QFile::exists(dir.path() + "/out/u024/step.png"));
+
+  EXPECT_EQ(Tcl_Eval(interp, "gui_screenshot u024/step -widget u024Missing"),
+            TCL_ERROR)
+      << "a missing widget still fails";
+  EXPECT_EQ(Tcl_Eval(interp,
+                     "gui_screenshot u024/step -widget u024Flicker -mask u024Missing"),
+            TCL_ERROR)
+      << "a missing mask still fails";
+
+  qputenv("GUI_TEST_FRAMEWORK_GOLDEN_DIR", (dir.path() + "/golden").toUtf8());
+  EXPECT_EQ(Tcl_Eval(interp, "gui_screenshot u024/step -widget u024Flicker"),
+            TCL_ERROR)
+      << "screenshots off and a golden dir contradict each other";
   Tcl_DeleteInterp(interp);
 }
 
