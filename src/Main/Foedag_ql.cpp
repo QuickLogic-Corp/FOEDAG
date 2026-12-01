@@ -271,7 +271,13 @@ bool Foedag::initGui() {
 
   // --replay <script> Gui replay, register test
   if (!GlobalSession->CmdLine()->GuiTestScript().empty()) {
-    interpreter->evalGuiTestFile(GlobalSession->CmdLine()->GuiTestScript());
+    const std::string error =
+        interpreter->evalGuiTestFile(GlobalSession->CmdLine()->GuiTestScript());
+    // Otherwise nothing runs the script and the run waits for its timeout.
+    if (error.rfind("Tcl Error: ", 0) == 0) {
+      std::cerr << error << std::endl;
+      std::exit(1);
+    }
   }
 
   // Tcl_AppInit
@@ -399,7 +405,13 @@ bool Foedag::initQmlGui() {
 
   // --replay <script> Gui replay, register test
   if (!GlobalSession->CmdLine()->GuiTestScript().empty()) {
-    interpreter->evalGuiTestFile(GlobalSession->CmdLine()->GuiTestScript());
+    const std::string error =
+        interpreter->evalGuiTestFile(GlobalSession->CmdLine()->GuiTestScript());
+    // Otherwise nothing runs the script and the run waits for its timeout.
+    if (error.rfind("Tcl Error: ", 0) == 0) {
+      std::cerr << error << std::endl;
+      std::exit(1);
+    }
   }
 
   // Tcl_AppInit

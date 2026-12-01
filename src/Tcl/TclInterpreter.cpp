@@ -77,10 +77,20 @@ void TclInterpreter::registerCmd(const std::string &cmdName, Tcl_CmdProc proc,
   Tcl_CreateCommand(interp, cmdName.c_str(), proc, clientData, deleteProc);
 }
 
+// A Tcl command calling command with filename as its one argument, quoted for
+// any path.
+static std::string tclCall(const char *command, const std::string &filename) {
+  const char *words[] = {command, filename.c_str()};
+  char *merged = Tcl_Merge(2, words);
+  std::string call{merged};
+  Tcl_Free(merged);
+  return call;
+}
+
 std::string TclInterpreter::evalGuiTestFile(const std::string &filename) {
   if (GuiTestRunner::isSyncScript(filename)) {
-    const std::string call_test =
-        "proc call_test { } {\n gui_test_run {" + filename + "}\n}\n";
+    const std::string call_test = "proc call_test { } {\n " +
+                                  tclCall("gui_test_run", filename) + "\n}\n";
     if (Tcl_Eval(interp, call_test.c_str()) >= TCL_ERROR)
       return "Tcl Error: " + std::string(Tcl_GetStringResult(interp));
     return {};
@@ -151,7 +161,7 @@ std::string TclInterpreter::evalGuiTestFile(const std::string &filename) {
                                                             : QString());
 
   std::string call_test = "proc call_test { } {\n";
-  call_test += "test_harness " + filename + "\n";
+  call_test += tclCall("test_harness", filename) + "\n";
   call_test += "}\n";
 
   std::string completeScript = testHarness.toStdString() + "\n" + call_test;

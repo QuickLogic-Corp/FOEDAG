@@ -19,6 +19,9 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <QDir>
+#include <QTemporaryDir>
+#include <fstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -36,6 +39,21 @@ TEST(TclInterpreter, HelloWorld) {
   std::string result =
       interpreter.evalCmd("puts \"Hello Foedag, you have Tcl\"");
   EXPECT_EQ(result, "");
+}
+
+// The script path reaches the runner as one word, whatever it holds.
+TEST(TclInterpreter, GuiTestFilePathWithBraceAndSpace) {
+  QTemporaryDir dir;
+  QDir{dir.path()}.mkpath("a b");
+  for (const char *header : {"# gui-test: sync\n", "gui_click x\n"}) {
+    const std::string path = dir.filePath("a b/c{d.tcl").toStdString();
+    std::ofstream{path} << header;
+    TclInterpreter interpreter;
+    EXPECT_EQ(interpreter.evalGuiTestFile(path), "");
+    interpreter.evalCmd(
+        "proc gui_test_run {f} {return $f}; proc test_harness {f} {return $f}");
+    EXPECT_EQ(interpreter.evalCmd("call_test"), path) << header;
+  }
 }
 
 TEST(TclInterpreter, TestTclError) {
