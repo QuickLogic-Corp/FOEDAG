@@ -496,6 +496,26 @@ TEST_F(GuiRecorderTest, HiddenFieldTextIsNotRecorded) {
   EXPECT_FALSE(buffer.data().contains("secret"));
 }
 
+// A checkpoint on a password field, named or not, writes no assert on its text.
+TEST_F(GuiRecorderTest, HiddenFieldCheckpointIsNotRecorded) {
+  auto edit = add(new QLineEdit("secret"), "passwordEdit");
+  edit->setEchoMode(QLineEdit::Password);
+  auto unnamed = add(new QLineEdit("hush"), "");
+  unnamed->setEchoMode(QLineEdit::PasswordEchoOnEdit);
+  window.show();
+  record();
+
+  GuiRecorder::instance()->checkpoint(edit);
+  GuiRecorder::instance()->checkpoint(unnamed);
+  EXPECT_EQ(lines(),
+            join({"# passwordEdit: a hidden field, its text is not recorded",
+                  "gui_screenshot recording/01 -widget win",
+                  "# QLineEdit: a hidden field, its text is not recorded",
+                  "gui_screenshot recording/02 -widget win"}));
+  EXPECT_FALSE(buffer.data().contains("secret"));
+  EXPECT_FALSE(buffer.data().contains("hush"));
+}
+
 // A field that finishes invalid text on losing focus, and warns in a modal
 // box when it does, as the IP Configurator's fields do.
 class WarningField : public QLineEdit {

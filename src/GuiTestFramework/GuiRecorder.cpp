@@ -784,10 +784,15 @@ void GuiRecorder::checkpoint(QWidget *widget) {
   QStringList lines;
   const QString name = named->objectName();
   auto button = qobject_cast<QAbstractButton *>(named);
+  auto edit = qobject_cast<QLineEdit *>(widget);
+  const bool hidden = edit && edit->echoMode() != QLineEdit::Normal;
   bool hasText{false};
-  const QString text = guiDisplayedText(named, &hasText);
+  const QString text = hidden ? QString{} : guiDisplayedText(named, &hasText);
   if (named->isWindow() && !name.isEmpty()) {
     // A window has no value of its own; its checkpoint is the screenshot.
+  } else if (hidden) {
+    lines << "# " + (name.isEmpty() ? QString(named->metaObject()->className()) : name) +
+                 ": a hidden field, its text is not recorded";
   } else if (name.isEmpty()) {
     lines << "# UNRECORDED: checkpoint on " + unrecordedText(named, text);
     std::cerr << "WARNING: recorder: checkpoint on an unnamed "
