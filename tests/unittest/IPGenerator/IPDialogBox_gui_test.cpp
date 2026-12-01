@@ -82,6 +82,7 @@ TEST(IPDialogBox, OutOfRangeValueIsRefused) {
   const auto script = root / "catalog/quicklogic/ip/demo/v1_0/demo_gen.py";
   std::filesystem::create_directories(script.parent_path());
   std::ofstream{script} << "import sys\nprint('''" << kTemplate << "''')\n";
+  const QString previousProject = Project::Instance()->projectPath();
   Project::Instance()->setProjectPath(
       QString::fromStdString((root / "project").string()));
 
@@ -96,9 +97,13 @@ TEST(IPDialogBox, OutOfRangeValueIsRefused) {
   // Not deleted: ~Session expects a main window.
   auto session =
       new Session{nullptr, interp, nullptr, nullptr, nullptr, compiler, nullptr};
-  // Declared before the dialog, so it runs after the dialog is gone.
+  // Declared before the dialog, so it runs after the dialog is gone; the
+  // temp project dir is deleted after the test.
   auto restoreSession = sg::make_scope_guard(
-      [previous = GlobalSession]() { GlobalSession = previous; });
+      [previous = GlobalSession, previousProject]() {
+        GlobalSession = previous;
+        Project::Instance()->setProjectPath(previousProject);
+      });
   GlobalSession = session;
   std::vector<std::string> calls;
   interp->registerCmd("configure_ip", countConfigureIp, &calls, nullptr);
