@@ -1219,6 +1219,10 @@ int guiScreenshot(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
     if (mask != target && !target->isAncestorOf(mask))
       return fail(interp, QString("%1: mask %2 is not inside the captured widget")
                               .arg(what, m.name));
+    if (mask == target && !m.keepColumns && m.keepLines.isEmpty())
+      return fail(interp, QString("%1: mask %2 is the captured widget, so the "
+                                  "check could never fail")
+                              .arg(what, m.name));
     if (m.keepColumns && !qobject_cast<QTableView *>(mask) &&
         !qobject_cast<QTreeView *>(mask))
       return fail(interp, QString("%1: mask %2: -keep-columns needs a table or tree")

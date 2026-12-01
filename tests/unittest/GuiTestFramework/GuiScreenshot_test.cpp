@@ -249,6 +249,15 @@ TEST(GuiScreenshot, MaskKeepsMatchingLines) {
   EXPECT_EQ(Tcl_Eval(interp, "gui_screenshot s/x -widget maskedTree -mask maskedTree "
                              "-keep-columns 1 -keep-lines ^#"),
             TCL_ERROR);
+  EXPECT_EQ(Tcl_Eval(interp, "gui_screenshot s/x -widget maskedTree -mask maskedTree"),
+            TCL_ERROR);
+  EXPECT_STREQ(Tcl_GetStringResult(interp),
+               "gui_screenshot s/x: mask maskedTree is the captured widget, so the "
+               "check could never fail");
+  EXPECT_EQ(Tcl_Eval(interp, "gui_screenshot s/x -widget maskedTree -mask maskedTree "
+                             "-keep-lines ^#"),
+            TCL_OK)
+      << Tcl_GetStringResult(interp);
   Tcl_DeleteInterp(interp);
 }
 
