@@ -529,6 +529,45 @@ TEST(GuiTestCommandsDeathTest, WaitNamesANestedLoopThatOutlivesTheTimeout) {
       "the condition held, but a nested event loop did not end within 300 ms");
 }
 
+// A dialog that opens while gui_dialog waits is answered before the next line
+// runs: the wait is strict, so the dialog does not let the runner go on.
+TEST(GuiTestCommandsDeathTest, DialogOpeningDuringGuiDialogIsAnsweredFirst) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_EXIT(
+      {
+        std::cout.rdbuf(std::cerr.rdbuf());
+        QTemporaryDir dir;
+        const QString file = dir.filePath("late.tcl");
+        QFile script{file};
+        script.open(QIODevice::WriteOnly);
+        script.write(
+            "open_later\n"
+            "gui_dialog accept -timeout 2000\n"
+            "if {!$::answered} {error \"the next line ran first\"}\n");
+        script.close();
+        Tcl_Interp *interp = Tcl_CreateInterp();
+        registerGuiTestCommands(interp);
+        Tcl_SetVar(interp, "answered", "0", TCL_GLOBAL_ONLY);
+        Tcl_CreateCommand(
+            interp, "open_later",
+            [](ClientData data, Tcl_Interp *, int, const char **) {
+              auto interp = static_cast<Tcl_Interp *>(data);
+              QTimer::singleShot(30, [interp]() {
+                QDialog dialog;
+                dialog.setObjectName("late");
+                QObject::connect(&dialog, &QDialog::finished, [interp]() {
+                  Tcl_SetVar(interp, "answered", "1", TCL_GLOBAL_ONLY);
+                });
+                dialog.exec();
+              });
+              return TCL_OK;
+            },
+            interp, nullptr);
+        GuiTestRunner::instance()->run(interp, file);
+      },
+      testing::ExitedWithCode(0), "PASS: ");
+}
+
 TEST(GuiTestScriptView, ShowsProgressByCommand) {
   const QVector<GuiTestScriptView::Span> commands{
       {2, 1}, {4, 2}, {6, 1}, {7, 1}};

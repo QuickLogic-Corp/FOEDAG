@@ -1053,7 +1053,7 @@ int guiDialog(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
     answerError = answerDialog(modal, how, text);
     return true;
   };
-  if (!waitUntil(answered, timeoutMs, what, false))
+  if (!waitUntil(answered, timeoutMs, what, true))
     return fail(interp, QString("%1: no modal dialog within %2 ms")
                             .arg(what)
                             .arg(timeoutMs));
@@ -1077,7 +1077,7 @@ int guiMenu(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
   const QString what = "gui_menu " + item;
 
   if (!waitUntil([]() { return openMenu() != nullptr; }, timeoutMs, what,
-                 false))
+                 true))
     return fail(interp,
                 QString("%1: no menu open within %2 ms").arg(what).arg(timeoutMs));
   QMenu *menu = openMenu();
