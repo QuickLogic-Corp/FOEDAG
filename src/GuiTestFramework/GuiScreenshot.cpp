@@ -20,6 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 #include "GuiScreenshot.h"
 
+#include <QAbstractItemView>
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QEventLoop>
@@ -29,12 +30,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPainter>
+#include <QStyledItemDelegate>
 #include <QTableView>
+#include <QTextLayout>
 #include <QTimer>
 #include <QTreeView>
 #include <QWidget>
 #include <algorithm>
 #include <cstdlib>
+#include <functional>
 
 namespace FOEDAG::GuiScreenshot {
 
@@ -100,6 +104,112 @@ QRect maskRect(QWidget *widget, const Mask &mask) {
   return rect;
 }
 
+namespace {
+
+// Exposes the option the default delegate builds for an index.
+class OptionDelegate : public QStyledItemDelegate {
+ public:
+  using QStyledItemDelegate::initStyleOption;
+};
+
+// The rows of a cell's text lines, in the view's viewport coordinates, laid
+// out as QCommonStyle draws an item's text.
+QList<std::pair<int, int>> lineRows(QAbstractItemView *view,
+                                    const QModelIndex &index,
+                                    const QRect &cell) {
+  QStyleOptionViewItem opt;
+  opt.initFrom(view);
+  opt.rect = cell;
+  opt.font = view->font();
+  opt.fontMetrics = QFontMetrics{opt.font};
+  opt.displayAlignment = Qt::AlignLeft | Qt::AlignVCenter;
+  opt.decorationPosition = QStyleOptionViewItem::Left;
+  const int iconSize =
+      view->style()->pixelMetric(QStyle::PM_SmallIconSize, nullptr, view);
+  opt.decorationSize =
+      view->iconSize().isValid() ? view->iconSize() : QSize{iconSize, iconSize};
+  opt.textElideMode = view->textElideMode();
+  OptionDelegate{}.initStyleOption(&opt, index);
+
+  QStyle *style = view->style();
+  const int margin =
+      style->pixelMetric(QStyle::PM_FocusFrameHMargin, nullptr, view) + 1;
+  const QRect textRect =
+      style->subElementRect(QStyle::SE_ItemViewItemText, &opt, view)
+          .adjusted(margin, 0, -margin, 0);
+  QTextOption textOption;
+  textOption.setWrapMode(opt.features & QStyleOptionViewItem::WrapText
+                             ? QTextOption::WordWrap
+                             : QTextOption::ManualWrap);
+  textOption.setTextDirection(opt.direction);
+  QTextLayout layout{opt.text, opt.font};
+  layout.setTextOption(textOption);
+  QList<std::pair<qreal, qreal>> lines;
+  qreal height{0};
+  layout.beginLayout();
+  for (QTextLine line = layout.createLine(); line.isValid();
+       line = layout.createLine()) {
+    line.setLineWidth(textRect.width());
+    line.setPosition(QPointF{0, height});
+    lines.append({height, line.height()});
+    height += line.height();
+  }
+  layout.endLayout();
+  const QRect layoutRect = QStyle::alignedRect(
+      opt.direction, opt.displayAlignment,
+      QSize{textRect.width(), int(height)}, textRect);
+  QList<std::pair<int, int>> rows;
+  for (const auto &[top, h] : lines)
+    rows.append({layoutRect.top() + qRound(top),
+                 layoutRect.top() + qRound(top + h)});
+  return rows;
+}
+
+// Fills, in each visible cell, the band of each text line that is not empty
+// and does not match keepLines. The cell's padding, and so its background and
+// border, stay visible.
+void fillLines(QPainter &painter, QWidget *widget, QAbstractItemView *view,
+               const QRegularExpression &keepLines) {
+  QAbstractItemModel *model = view->model();
+  if (!model) return;
+  auto *tree = qobject_cast<QTreeView *>(view);
+  const QRect viewport = view->viewport()->rect();
+  const QPoint offset = view->viewport()->mapTo(widget, QPoint{0, 0});
+  std::function<void(const QModelIndex &)> visit =
+      [&](const QModelIndex &parent) {
+        for (int row = 0; row < model->rowCount(parent); ++row) {
+          for (int column = 0; column < model->columnCount(parent); ++column) {
+            const QModelIndex index = model->index(row, column, parent);
+            const QRect cell = view->visualRect(index);
+            if (cell.isEmpty() || !cell.intersects(viewport)) continue;
+            const QStringList text =
+                index.data(Qt::DisplayRole).toString().split('\n');
+            const QList<std::pair<int, int>> rows = lineRows(view, index, cell);
+            if (rows.size() != text.size()) {
+              painter.fillRect(cell.intersected(viewport).translated(offset),
+                               kMaskColor);
+              continue;
+            }
+            auto filled = [&](int i) {
+              return !text[i].isEmpty() && !keepLines.match(text[i]).hasMatch();
+            };
+            for (int i = 0; i < text.size(); ++i) {
+              if (!filled(i)) continue;
+              const QRect band{cell.left(), rows[i].first, cell.width(),
+                               rows[i].second - rows[i].first};
+              painter.fillRect(band.intersected(viewport).translated(offset),
+                               kMaskColor);
+            }
+          }
+          const QModelIndex first = model->index(row, 0, parent);
+          if (tree && tree->isExpanded(first)) visit(first);
+        }
+      };
+  visit(view->rootIndex());
+}
+
+}  // namespace
+
 QImage capture(QWidget *widget, const QList<Mask> &maskWidgets,
                const QList<QRect> &maskRects) {
   QImage image = widget->grab().toImage().convertToFormat(
@@ -110,6 +220,11 @@ QImage capture(QWidget *widget, const QList<Mask> &maskWidgets,
   painter.scale(image.devicePixelRatio(), image.devicePixelRatio());
   for (const Mask &mask : maskWidgets) {
     if (!mask.widget->isVisible()) continue;
+    if (auto view = qobject_cast<QAbstractItemView *>(mask.widget.data());
+        view && !mask.keepLines.pattern().isEmpty()) {
+      fillLines(painter, widget, view, mask.keepLines);
+      continue;
+    }
     painter.fillRect(maskRect(widget, mask), kMaskColor);
   }
   for (const QRect &rect : maskRects) painter.fillRect(rect, kMaskColor);

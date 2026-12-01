@@ -25,6 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <QList>
 #include <QPointer>
 #include <QRect>
+#include <QRegularExpression>
 #include <QString>
 
 class QWidget;
@@ -49,10 +50,13 @@ struct Sidecar {
 Sidecar readSidecar(const QString &path, QString *error);
 
 // A widget to fill. On an item view, keepColumns > 0 leaves its first columns,
-// their header cells and the row numbers unfilled.
+// their header cells and the row numbers unfilled. A keepLines pattern fills,
+// in every visible cell, only the text lines that are not empty and do not
+// match it.
 struct Mask {
   QPointer<QWidget> widget;
   int keepColumns{0};
+  QRegularExpression keepLines{};
 };
 
 // Grabs the widget with every mask filled.

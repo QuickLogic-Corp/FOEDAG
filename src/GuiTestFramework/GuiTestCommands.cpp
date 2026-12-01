@@ -1155,28 +1155,40 @@ bool writeImage(const QImage &image, const QString &path) {
 int guiScreenshot(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
   const char *usage =
       "usage: gui_screenshot <scenario>/<step> [-widget objName | -dialog] "
-      "[-mask objName [-keep-columns n] ...]";
+      "[-mask objName [-keep-columns n | -keep-lines regexp] ...]";
   QString id;
   QString widgetName;
   bool dialog{false};
-  QList<std::pair<QString, int>> maskNames;
+  struct MaskArg {
+    QString name;
+    int keepColumns{0};
+    QString keepLines;
+  };
+  QList<MaskArg> maskArgs;
   for (int i = 1; i < argc; ++i) {
     const QString arg = QString::fromUtf8(argv[i]);
     if (arg == "-dialog") {
       dialog = true;
-    } else if (arg == "-widget" || arg == "-mask" || arg == "-keep-columns") {
+    } else if (arg == "-widget" || arg == "-mask" || arg == "-keep-columns" ||
+               arg == "-keep-lines") {
       if (i + 1 >= argc) return fail(interp, usage);
       const QString value = QString::fromUtf8(argv[++i]);
       if (arg == "-widget") {
         widgetName = value;
       } else if (arg == "-mask") {
-        maskNames.append({value, 0});
+        maskArgs.append({value});
+      } else if (maskArgs.isEmpty() || maskArgs.last().keepColumns ||
+                 !maskArgs.last().keepLines.isEmpty()) {
+        return fail(interp, usage);
+      } else if (arg == "-keep-lines") {
+        if (value.isEmpty() || !QRegularExpression{value}.isValid())
+          return fail(interp, usage);
+        maskArgs.last().keepLines = value;
       } else {
         bool ok{false};
         const int keep = value.toInt(&ok);
-        if (maskNames.isEmpty() || maskNames.last().second || !ok || keep < 1)
-          return fail(interp, usage);
-        maskNames.last().second = keep;
+        if (!ok || keep < 1) return fail(interp, usage);
+        maskArgs.last().keepColumns = keep;
       }
     } else if (id.isEmpty()) {
       id = arg;
@@ -1201,16 +1213,20 @@ int guiScreenshot(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
                                                         ? "no main window shown"
                                                         : error));
   QList<GuiScreenshot::Mask> masks;
-  for (const auto &[name, keep] : maskNames) {
-    QWidget *mask = findWidget(name, {}, &error);
+  for (const MaskArg &m : maskArgs) {
+    QWidget *mask = findWidget(m.name, {}, &error);
     if (!mask) return fail(interp, QString("%1: mask %2").arg(what, error));
     if (mask != target && !target->isAncestorOf(mask))
       return fail(interp, QString("%1: mask %2 is not inside the captured widget")
-                              .arg(what, name));
-    if (keep && !qobject_cast<QTableView *>(mask) && !qobject_cast<QTreeView *>(mask))
+                              .arg(what, m.name));
+    if (m.keepColumns && !qobject_cast<QTableView *>(mask) &&
+        !qobject_cast<QTreeView *>(mask))
       return fail(interp, QString("%1: mask %2: -keep-columns needs a table or tree")
-                              .arg(what, name));
-    masks.append({mask, keep});
+                              .arg(what, m.name));
+    if (!m.keepLines.isEmpty() && !qobject_cast<QAbstractItemView *>(mask))
+      return fail(interp, QString("%1: mask %2: -keep-lines needs an item view")
+                              .arg(what, m.name));
+    masks.append({mask, m.keepColumns, QRegularExpression{m.keepLines}});
   }
 
   const QString goldenRoot =

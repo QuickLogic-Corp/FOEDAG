@@ -34,6 +34,7 @@ extern "C" {
 #include <QPainter>
 #include <QTableWidget>
 #include <QTemporaryDir>
+#include <QTreeWidget>
 #include <QTest>
 #include <QTimer>
 #include <iostream>
@@ -188,6 +189,59 @@ TEST(GuiScreenshot, MaskKeepsFirstColumns) {
             TCL_ERROR);
   EXPECT_STREQ(Tcl_GetStringResult(interp),
                "gui_screenshot s/x: mask outsideLabel is not inside the captured widget");
+  Tcl_DeleteInterp(interp);
+}
+
+// -keep-lines fills each non-empty line that does not match, in every visible
+// cell, child rows included: a change on a filled line, descenders included,
+// leaves the capture unchanged, a change on a kept line does not.
+TEST(GuiScreenshot, MaskKeepsMatchingLines) {
+  QTreeWidget tree;
+  tree.setObjectName("maskedTree");
+  tree.setColumnCount(2);
+  tree.setHeaderLabels({"Path", "Time"});
+  auto path = new QTreeWidgetItem(&tree);
+  auto segment = new QTreeWidgetItem(path);
+  auto fill = [&](const QString &label, const QString &node, const QString &time) {
+    path->setText(0, QString("%1\nStartpoint: in(%2) gjpqy\nEndpoint: out(%2)")
+                         .arg(label, node));
+    path->setText(1, QString("\n%1\n%1").arg(time));
+    segment->setText(0, QString("ffre at (18, 2, 0) tnode(%1) clocked by clock0\n"
+                                "inpad[0] tnode(%1) gjpqy")
+                            .arg(node));
+  };
+  fill("#Path 1", "22", "0.457");
+  tree.expandAll();
+  tree.resize(500, 220);
+  tree.show();
+  QTest::qWait(50);
+
+  const QList<Mask> masks{{&tree, 0, QRegularExpression{"^#"}}};
+  const QImage before = capture(&tree, masks, {});
+  fill("#Path 1", "93", "0.551");
+  QTest::qWait(50);
+  EXPECT_EQ(capture(&tree, masks, {}), before);
+  fill("#Path 2", "93", "0.551");
+  QTest::qWait(50);
+  EXPECT_NE(capture(&tree, masks, {}), before);
+  EXPECT_NE(capture(&tree, {}, {}), capture(&tree, masks, {}));
+
+  QLabel label{"not a view", &tree};
+  label.setObjectName("plainLabel");
+  label.show();
+  Tcl_Interp *interp = Tcl_CreateInterp();
+  registerGuiTestCommands(interp);
+  EXPECT_EQ(Tcl_Eval(interp, "gui_screenshot s/x -widget maskedTree -mask plainLabel "
+                             "-keep-lines ^#"),
+            TCL_ERROR);
+  EXPECT_STREQ(Tcl_GetStringResult(interp),
+               "gui_screenshot s/x: mask plainLabel: -keep-lines needs an item view");
+  EXPECT_EQ(Tcl_Eval(interp, "gui_screenshot s/x -widget maskedTree -mask maskedTree "
+                             "-keep-lines {(}"),
+            TCL_ERROR);
+  EXPECT_EQ(Tcl_Eval(interp, "gui_screenshot s/x -widget maskedTree -mask maskedTree "
+                             "-keep-columns 1 -keep-lines ^#"),
+            TCL_ERROR);
   Tcl_DeleteInterp(interp);
 }
 
