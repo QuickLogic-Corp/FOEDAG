@@ -32,6 +32,7 @@ extern "C" {
 #include <QMessageBox>
 #include <QHeaderView>
 #include <QPainter>
+#include <QPushButton>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTreeWidget>
@@ -193,8 +194,9 @@ TEST(GuiScreenshot, MaskKeepsFirstColumns) {
 }
 
 // -keep-lines fills each non-empty line that does not match, in every visible
-// cell, child rows included: a change on a filled line, descenders included,
-// leaves the capture unchanged, a change on a kept line does not.
+// cell, and everything below the first expanded item: a change on a filled
+// line, descenders included, or in the number of segments leaves the capture
+// unchanged, a change on a kept line does not.
 TEST(GuiScreenshot, MaskKeepsMatchingLines) {
   QTreeWidget tree;
   tree.setObjectName("maskedTree");
@@ -221,6 +223,11 @@ TEST(GuiScreenshot, MaskKeepsMatchingLines) {
   fill("#Path 1", "93", "0.551");
   QTest::qWait(50);
   EXPECT_EQ(capture(&tree, masks, {}), before);
+  auto extra = new QTreeWidgetItem(path);
+  extra->setText(0, "lut[3] tnode(7)");
+  QTest::qWait(50);
+  EXPECT_EQ(capture(&tree, masks, {}), before);
+  delete extra;
   fill("#Path 2", "93", "0.551");
   QTest::qWait(50);
   EXPECT_NE(capture(&tree, masks, {}), before);
@@ -243,6 +250,45 @@ TEST(GuiScreenshot, MaskKeepsMatchingLines) {
                              "-keep-columns 1 -keep-lines ^#"),
             TCL_ERROR);
   Tcl_DeleteInterp(interp);
+}
+
+// -keep-lines bands span the viewport and the vertical scroll bar is filled:
+// a column that sizes to longer node text, or more rows moving the thumb,
+// leave the capture unchanged.
+TEST(GuiScreenshot, MaskKeepLinesIgnoresColumnWidthAndScrollBar) {
+  QTreeWidget tree;
+  tree.setColumnCount(2);
+  tree.setHeaderHidden(true);
+  tree.header()->setStretchLastSection(false);
+  tree.header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+  tree.setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
+  auto path = new QTreeWidgetItem(&tree);
+  path->setText(0, "#Path 1\nStartpoint: in(22)");
+  for (int i = 0; i < 20; ++i)
+    new QTreeWidgetItem(&tree, QStringList{QString("#Path %1\nStartpoint: in(22)").arg(i + 2)});
+  tree.resize(500, 220);
+  tree.show();
+  QTest::qWait(50);
+
+  const QList<Mask> masks{{&tree, 0, QRegularExpression{"^#"}}};
+  const QImage before = capture(&tree, masks, {});
+  path->setText(0, "#Path 1\nStartpoint: in(22) a much longer timing-graph node name");
+  QTest::qWait(50);
+  EXPECT_EQ(capture(&tree, masks, {}), before);
+  for (int i = 0; i < 40; ++i)
+    new QTreeWidgetItem(&tree, QStringList{QString("#Path %1\nStartpoint: in(22)").arg(i + 22)});
+  QTest::qWait(50);
+  EXPECT_EQ(capture(&tree, masks, {}), before);
+
+  // A button the view lays over its rows is not filled.
+  QPushButton button{"X", &tree};
+  button.setGeometry(400, 2, 24, 40);
+  button.show();
+  QTest::qWait(50);
+  const QImage withButton = capture(&tree, masks, {});
+  button.setText("Y");
+  QTest::qWait(50);
+  EXPECT_NE(capture(&tree, masks, {}), withButton);
 }
 
 // U-005: tolerance and the differing-pixel budget.

@@ -30,6 +30,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPainter>
+#include <QRegion>
+#include <QScrollBar>
 #include <QStyledItemDelegate>
 #include <QTableView>
 #include <QTextLayout>
@@ -112,11 +114,17 @@ class OptionDelegate : public QStyledItemDelegate {
   using QStyledItemDelegate::initStyleOption;
 };
 
-// The rows of a cell's text lines, in the view's viewport coordinates, laid
-// out as QCommonStyle draws an item's text.
-QList<std::pair<int, int>> lineRows(QAbstractItemView *view,
-                                    const QModelIndex &index,
-                                    const QRect &cell) {
+// A text line's rows and the x just past its text.
+struct LineBand {
+  int top;
+  int bottom;
+  int textEnd;
+};
+
+// A cell's text lines, in the view's viewport coordinates, laid out as
+// QCommonStyle draws an item's text.
+QList<LineBand> lineBands(QAbstractItemView *view, const QModelIndex &index,
+                          const QRect &cell) {
   QStyleOptionViewItem opt;
   opt.initFrom(view);
   opt.rect = cell;
@@ -144,30 +152,40 @@ QList<std::pair<int, int>> lineRows(QAbstractItemView *view,
   textOption.setTextDirection(opt.direction);
   QTextLayout layout{opt.text, opt.font};
   layout.setTextOption(textOption);
-  QList<std::pair<qreal, qreal>> lines;
+  struct Line {
+    qreal top;
+    qreal height;
+    qreal width;
+  };
+  QList<Line> lines;
   qreal height{0};
   layout.beginLayout();
   for (QTextLine line = layout.createLine(); line.isValid();
        line = layout.createLine()) {
     line.setLineWidth(textRect.width());
     line.setPosition(QPointF{0, height});
-    lines.append({height, line.height()});
+    lines.append({height, line.height(), line.naturalTextWidth()});
     height += line.height();
   }
   layout.endLayout();
   const QRect layoutRect = QStyle::alignedRect(
       opt.direction, opt.displayAlignment,
       QSize{textRect.width(), int(height)}, textRect);
-  QList<std::pair<int, int>> rows;
-  for (const auto &[top, h] : lines)
-    rows.append({layoutRect.top() + qRound(top),
-                 layoutRect.top() + qRound(top + h)});
-  return rows;
+  QList<LineBand> bands;
+  for (const Line &line : lines)
+    bands.append({layoutRect.top() + qRound(line.top),
+                  layoutRect.top() + qRound(line.top + line.height),
+                  layoutRect.left() + qCeil(line.width)});
+  return bands;
 }
 
-// Fills, in each visible cell, the band of each text line that is not empty
-// and does not match keepLines. The cell's padding, and so its background and
-// border, stay visible.
+// Fills, across the whole viewport width, the band of each text line that is
+// not empty and does not match keepLines, in each visible cell; a kept line's
+// band is filled from the end of its text. Below a tree's first expanded item,
+// one block fills the rest of the viewport, and the vertical scroll bar is
+// filled whole: column widths, the number of children, and so where every
+// later row lands and the thumb's size, depend on the content. Widgets the
+// view lays over its rows, such as its own buttons, stay visible.
 void fillLines(QPainter &painter, QWidget *widget, QAbstractItemView *view,
                const QRegularExpression &keepLines) {
   QAbstractItemModel *model = view->model();
@@ -175,37 +193,61 @@ void fillLines(QPainter &painter, QWidget *widget, QAbstractItemView *view,
   auto *tree = qobject_cast<QTreeView *>(view);
   const QRect viewport = view->viewport()->rect();
   const QPoint offset = view->viewport()->mapTo(widget, QPoint{0, 0});
+  QRegion clip{viewport.translated(offset)};
+  for (QWidget *child : view->findChildren<QWidget *>(
+           QString{}, Qt::FindDirectChildrenOnly)) {
+    if (!child->isVisible() || child == view->viewport() ||
+        child->isAncestorOf(view->verticalScrollBar()) ||
+        child->isAncestorOf(view->horizontalScrollBar()))
+      continue;
+    clip -= QRect{child->mapTo(widget, QPoint{0, 0}), child->size()};
+  }
+  painter.save();
+  painter.setClipRegion(clip);
+  bool done = false;
   std::function<void(const QModelIndex &)> visit =
       [&](const QModelIndex &parent) {
-        for (int row = 0; row < model->rowCount(parent); ++row) {
+        for (int row = 0; row < model->rowCount(parent) && !done; ++row) {
           for (int column = 0; column < model->columnCount(parent); ++column) {
             const QModelIndex index = model->index(row, column, parent);
             const QRect cell = view->visualRect(index);
             if (cell.isEmpty() || !cell.intersects(viewport)) continue;
             const QStringList text =
                 index.data(Qt::DisplayRole).toString().split('\n');
-            const QList<std::pair<int, int>> rows = lineRows(view, index, cell);
+            const QList<LineBand> rows = lineBands(view, index, cell);
             if (rows.size() != text.size()) {
-              painter.fillRect(cell.intersected(viewport).translated(offset),
+              const QRect band{viewport.left(), cell.top(), viewport.width(),
+                               cell.height()};
+              painter.fillRect(band.intersected(viewport).translated(offset),
                                kMaskColor);
               continue;
             }
-            auto filled = [&](int i) {
-              return !text[i].isEmpty() && !keepLines.match(text[i]).hasMatch();
-            };
             for (int i = 0; i < text.size(); ++i) {
-              if (!filled(i)) continue;
-              const QRect band{cell.left(), rows[i].first, cell.width(),
-                               rows[i].second - rows[i].first};
+              if (text[i].isEmpty()) continue;
+              const int left = keepLines.match(text[i]).hasMatch()
+                                   ? rows[i].textEnd
+                                   : viewport.left();
+              const QRect band{QPoint{left, rows[i].top},
+                               QPoint{viewport.right(), rows[i].bottom - 1}};
               painter.fillRect(band.intersected(viewport).translated(offset),
                                kMaskColor);
             }
           }
           const QModelIndex first = model->index(row, 0, parent);
-          if (tree && tree->isExpanded(first)) visit(first);
+          if (tree && tree->isExpanded(first) && model->rowCount(first) > 0) {
+            QRect rest = viewport;
+            rest.setTop(tree->visualRect(model->index(0, 0, first)).top());
+            painter.fillRect(rest.intersected(viewport).translated(offset),
+                             kMaskColor);
+            done = true;
+          }
         }
       };
   visit(view->rootIndex());
+  painter.restore();
+  if (QScrollBar *bar = view->verticalScrollBar(); bar->isVisible())
+    painter.fillRect(QRect{bar->mapTo(widget, QPoint{0, 0}), bar->size()},
+                     kMaskColor);
 }
 
 }  // namespace

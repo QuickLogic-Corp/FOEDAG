@@ -52,7 +52,8 @@ Sidecar readSidecar(const QString &path, QString *error);
 // A widget to fill. On an item view, keepColumns > 0 leaves its first columns,
 // their header cells and the row numbers unfilled. A keepLines pattern fills,
 // in every visible cell, only the text lines that are not empty and do not
-// match it.
+// match it, each across the whole viewport width; on a tree, everything below
+// its first expanded item is filled, and so is the vertical scroll bar.
 struct Mask {
   QPointer<QWidget> widget;
   int keepColumns{0};
