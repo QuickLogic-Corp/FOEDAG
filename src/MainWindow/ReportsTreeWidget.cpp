@@ -70,7 +70,10 @@ void ReportsTreeWidget::onReportRequested(const QTreeWidgetItem *item,
       TimingAnalysisReportManager* taReportManager = dynamic_cast<TimingAnalysisReportManager*>(reportsManager.get());
       if (taReportManager) {
         if (reportId == taReportManager->timingReportId()) {
-          profile = DialogUtils::execUserSelectionOfActiveProfile(finder.profiles());
+          const auto selected = DialogUtils::execUserSelectionOfActiveProfile(finder.profiles());
+          // Cancelled: keep the open tab on the corner it shows.
+          if (!selected) return;
+          profile = *selected;
         }
       }
     }

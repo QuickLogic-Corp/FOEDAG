@@ -257,8 +257,9 @@ void TaskTableView::addTaskLogAction(QMenu *menu, FOEDAG::Task *task) {
       std::set<std::string> profiles = finder.profiles();
       connect(viewLog, &QAction::triggered, this,
         [this, profiles, logFilePath]() {
-          QString selectedProfile = DialogUtils::execUserSelectionOfActiveProfile(profiles);
-          std::string resolvedLogFilePath = StringUtils::replaceAll(logFilePath.toStdString(), "*", "_" + selectedProfile.toStdString());
+          const auto selectedProfile = DialogUtils::execUserSelectionOfActiveProfile(profiles);
+          if (!selectedProfile) return;
+          std::string resolvedLogFilePath = StringUtils::replaceAll(logFilePath.toStdString(), "*", "_" + selectedProfile->toStdString());
           emit ViewFileRequested(QString::fromStdString(resolvedLogFilePath));
       });
     }
@@ -287,8 +288,8 @@ void TaskTableView::addTaskLogAction(QMenu *menu, FOEDAG::Task *task) {
     QAction *interactivePathAnalysisAction = new QAction(tr("View Interactive Path Analysis"), this);
     connect(interactivePathAnalysisAction, &QAction::triggered, this,
             [this, profiles]() {
-              QString selectedProfile = DialogUtils::execUserSelectionOfActiveProfile(profiles);
-              emit ViewInteractivePathAnalysisRequested(selectedProfile); 
+              const auto selectedProfile = DialogUtils::execUserSelectionOfActiveProfile(profiles);
+              if (selectedProfile) emit ViewInteractivePathAnalysisRequested(*selectedProfile);
             });
     interactivePathAnalysisAction->setEnabled(logExists);
     menu->addAction(interactivePathAnalysisAction);
