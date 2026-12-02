@@ -46,6 +46,9 @@ public:
 
     bool isSaveQdcAllowed() const;
 
+    // Grid cell (col, row) in this widget's pixels, at the current zoom and pan. For GUI tests.
+    Q_INVOKABLE QRect tileRect(int col, int row) const;
+
     bool hasSelection() const { return (m_selectedPartition != nullptr) || (m_selectedRegion != nullptr); }
     void constructTiles(const DeviceGridDescriptorPtr& descriptor);
     void onPartitionSelectedElementsChanged(PartitionPtr partition);

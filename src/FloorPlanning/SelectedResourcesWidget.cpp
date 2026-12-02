@@ -51,6 +51,10 @@ SelectedResourcesWidget::SelectedResourcesWidget(QWidget* parent)
       m_atoms(new QTableWidget(0, 2, this))
 {
     const int m = FP_UI_MARGIN;
+    m_lbSelection->setObjectName("fpSelectedSummary");
+    m_tabs->setObjectName("fpSelectedTabs");
+    m_tiles->setObjectName("fpSelectedTiles");
+    m_atoms->setObjectName("fpSelectedAtoms");
 
     QVBoxLayout* layout = new QVBoxLayout(this);
     layout->setContentsMargins(m,m,m,m);

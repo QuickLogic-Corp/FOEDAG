@@ -81,6 +81,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "foedag_version.h"
 #include "Compiler/QLSettingsManager.h"
 
+#include "GuiTestFramework/GuiTestMode.h"
 #include "FloorPlanning/AtomSets.h"
 #include "FloorPlanning/FloorPlanningWidget.h"
 #include "FloorPlanning/FloorplanningPaths.h"
@@ -1183,6 +1184,7 @@ void MainWindow::createActions() {
           &MainWindow::ipConfiguratorActionTriggered);
 
   floorPlanningAction = new QAction(tr("Floorplanning"), this);
+  floorPlanningAction->setObjectName("actionFloorplanning");
   floorPlanningAction->setCheckable(true);
   connect(floorPlanningAction, &QAction::triggered, this,
           &MainWindow::floorPlanningActionTriggered);
@@ -2778,6 +2780,7 @@ void MainWindow::floorPlanningActionTriggered()
     }
 
 
+    FOEDAG::GuiTestMode::fixWindowSize(m_floorPlanningWidget);
     m_floorPlanningWidget->show();
 
   } else {

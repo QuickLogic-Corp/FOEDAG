@@ -1241,6 +1241,16 @@ void SynthResourceHierarchyWidget::addHeaderWidget(QWidget* widget)
     m_toolbarLayout->addWidget(widget);
 }
 
+void SynthResourceHierarchyWidget::setObjectNamePrefix(const QString& prefix)
+{
+    m_view->setObjectName(prefix + "Tree");
+    m_bnExpandCollapse->setObjectName(prefix + "Expand");
+    m_leFindAtom->setObjectName(prefix + "FindAtom");
+    if (m_leFilter) {
+        m_leFilter->setObjectName(prefix + "Filter");
+    }
+}
+
 void SynthResourceHierarchyWidget::setAtomListVisible(bool visible)
 {
     m_atomListVisible = visible;

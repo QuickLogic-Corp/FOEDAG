@@ -44,6 +44,7 @@ extern "C" {
 #include <QHash>
 #include <QHeaderView>
 #include <QKeyEvent>
+#include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMainWindow>
@@ -55,7 +56,9 @@ extern "C" {
 #include <QProgressBar>
 #include <QPointer>
 #include <QSet>
+#include <QStyle>
 #include <QStyleHints>
+#include <QStyleOptionViewItem>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTableView>
@@ -63,6 +66,7 @@ extern "C" {
 #include <QThread>
 #include <QTimer>
 #include <QTreeView>
+#include <QWheelEvent>
 #include <QWindow>
 #include <functional>
 #include <iostream>
@@ -84,6 +88,12 @@ Q_GUI_EXPORT void qt_handleMouseEvent(QWindow *window, const QPointF &local,
                                       QEvent::Type type,
                                       Qt::KeyboardModifiers mods,
                                       int timestamp);
+// Exported by QtGui for QTest: a key press as the window system delivers it,
+// shortcuts included.
+Q_GUI_EXPORT void qt_handleKeyEvent(QWindow *window, QEvent::Type t, int k,
+                                    Qt::KeyboardModifiers mods,
+                                    const QString &text, bool autorep,
+                                    ushort count);
 QT_END_NAMESPACE
 
 namespace FOEDAG {
@@ -331,10 +341,11 @@ QWidget *mouseTarget(QWidget *w) {
 }
 
 void sendMouse(QWidget *w, QEvent::Type type, const QPoint &pos,
-               Qt::MouseButton button, Qt::MouseButtons buttons) {
+               Qt::MouseButton button, Qt::MouseButtons buttons,
+               Qt::KeyboardModifiers mods = Qt::NoModifier) {
   const QPointF local{pos};
   QMouseEvent event{type,   local,   QPointF{w->mapToGlobal(pos)},
-                    button, buttons, Qt::NoModifier};
+                    button, buttons, mods};
   QCoreApplication::sendEvent(w, &event);
 }
 
@@ -412,19 +423,22 @@ QAbstractItemView *itemViewOf(QWidget *w) {
 
 // Every cell of `model` under `parent`, row by row. In a tree, children follow
 // their row; other views are flat, whatever their model says about children.
+// With `shownIn`, the rows that tree hides are left out.
 void collectCells(const QAbstractItemModel *model, const QModelIndex &parent,
                   bool tree, QStringList *cells, QModelIndex *found = nullptr,
-                  const QString &wanted = {}) {
+                  const QString &wanted = {}, int role = Qt::DisplayRole,
+                  const QTreeView *shownIn = nullptr) {
   for (int r = 0; r < model->rowCount(parent); ++r) {
+    if (shownIn && shownIn->isRowHidden(r, parent)) continue;
     for (int c = 0; c < model->columnCount(parent); ++c) {
       const QModelIndex index = model->index(r, c, parent);
       const QString text = index.data().toString();
       if (found && !found->isValid() && text == wanted) *found = index;
-      cells->append(text);
+      cells->append(role == Qt::DisplayRole ? text : index.data(role).toString());
     }
     const QModelIndex first = model->index(r, 0, parent);
     if (tree && model->hasChildren(first))
-      collectCells(model, first, tree, cells, found, wanted);
+      collectCells(model, first, tree, cells, found, wanted, role, shownIn);
   }
 }
 
@@ -585,12 +599,12 @@ int clickDockTab(Tcl_Interp *interp, const QString &name) {
 int guiClick(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
   Options o;
   QString error;
-  if (!parseOptions(argc, argv, {"-button", "-item"}, {"-double", "-tab"}, &o,
-                    &error) ||
+  if (!parseOptions(argc, argv, {"-button", "-item", "-at"},
+                    {"-double", "-tab", "-check", "-ctrl"}, &o, &error) ||
       o.positional.size() != 1)
     return fail(interp,
-                "usage: gui_click <objName> [-item <text>] [-button left|right] "
-                "[-double] | gui_click <dock> -tab");
+                "usage: gui_click <objName> [-item <text> [-check]] [-at {x y}] "
+                "[-button left|right] [-double] [-ctrl] | gui_click <dock> -tab");
   const QString name = o.positional.first();
   if (o.flags.contains("-tab")) {
     if (o.values.size() || o.flags.size() > 1)
@@ -606,6 +620,12 @@ int guiClick(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
     return fail(interp,
                 QString("gui_click %1: -double is for the left button only")
                     .arg(name));
+  const bool check = o.flags.contains("-check");
+  if (check && (!o.values.contains("-item") || button != "left" ||
+                o.flags.contains("-double")))
+    return fail(interp, QString("gui_click %1: -check is for a single left "
+                                "click on an -item")
+                            .arg(name));
   QWidget *w = findWidgetToAct(name, &error);
   if (!w) return fail(interp, QString("gui_click %1: %2").arg(name, error));
   if (!w->isEnabled())
@@ -613,6 +633,16 @@ int guiClick(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
 
   QWidget *target = mouseTarget(w);
   QPoint pos = target->rect().center();
+  if (o.values.contains("-at")) {
+    const QStringList xy =
+        o.values.value("-at").split(' ', Qt::SkipEmptyParts);
+    bool okX{false};
+    bool okY{false};
+    if (xy.size() == 2) pos = {xy.at(0).toInt(&okX), xy.at(1).toInt(&okY)};
+    if (!okX || !okY || o.values.contains("-item"))
+      return fail(interp, QString("gui_click %1: -at takes {x y}, without -item")
+                              .arg(name));
+  }
   if (o.values.contains("-item")) {
     const QString item = o.values.value("-item");
     QAbstractItemView *view = itemViewOf(w);
@@ -629,12 +659,28 @@ int guiClick(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
     view->scrollTo(index);
     target = view->viewport();
     pos = view->visualRect(index).center();
+    if (check) {
+      if (!(index.flags() & Qt::ItemIsUserCheckable))
+        return fail(interp, QString("gui_click %1: item '%2' has no checkbox")
+                                .arg(name, item));
+      QStyleOptionViewItem option;
+      option.initFrom(view);
+      option.rect = view->visualRect(index);
+      option.features |= QStyleOptionViewItem::HasCheckIndicator;
+      option.checkState = index.data(Qt::CheckStateRole).value<Qt::CheckState>();
+      pos = view->style()
+                ->subElementRect(QStyle::SE_ItemViewItemCheckIndicator,
+                                 &option, view)
+                .center();
+    }
   }
 
   const GuiTestAction act{w};
   const bool dbl = o.flags.contains("-double");
+  const Qt::KeyboardModifiers mods =
+      o.flags.contains("-ctrl") ? Qt::ControlModifier : Qt::NoModifier;
   auto pushButton = qobject_cast<QAbstractButton *>(w);
-  if (pushButton && button == "left" && !dbl) {
+  if (pushButton && button == "left" && !dbl && mods == Qt::NoModifier) {
     if (GuiRecorder::isActive())
       GuiRecorder::instance()->aboutToClick(pushButton);
     // A press moves focus first. A dialog the old focus widget opens on losing
@@ -655,9 +701,9 @@ int guiClick(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
     return succeed(interp);
   }
   sendMouse(target, QEvent::MouseButtonPress, pos, Qt::LeftButton,
-            Qt::LeftButton);
+            Qt::LeftButton, mods);
   sendMouse(target, QEvent::MouseButtonRelease, pos, Qt::LeftButton,
-            Qt::NoButton);
+            Qt::NoButton, mods);
   if (dbl) {
     sendMouse(target, QEvent::MouseButtonDblClick, pos, Qt::LeftButton,
               Qt::LeftButton);
@@ -854,7 +900,9 @@ int guiTriggerAction(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
 
 int guiGet(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
   if (argc != 3)
-    return fail(interp, "usage: gui_get <objName> <property>|-text|-items|-columns");
+    return fail(interp,
+                "usage: gui_get <objName> "
+                "<property>|-text|-items|-shown|-tooltips|-columns");
   const QString name = QString::fromUtf8(argv[1]);
   const QString what = QString::fromUtf8(argv[2]);
   QString error;
@@ -877,16 +925,18 @@ int guiGet(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
     Tcl_SetObjResult(interp, list);
     return TCL_OK;
   }
-  if (what == "-items") {
+  if (what == "-items" || what == "-shown" || what == "-tooltips") {
+    const int role = what == "-tooltips" ? Qt::ToolTipRole : Qt::DisplayRole;
     QStringList items;
-    if (auto combo = qobject_cast<QComboBox *>(o)) {
+    if (auto combo = qobject_cast<QComboBox *>(o); combo && role == Qt::DisplayRole) {
       for (int i = 0; i < combo->count(); ++i) items << combo->itemText(i);
     } else if (QAbstractItemView *view =
                    o->isWidgetType() ? itemViewOf(static_cast<QWidget *>(o))
                                      : nullptr;
                view && view->model()) {
-      collectCells(view->model(), view->rootIndex(),
-                   qobject_cast<QTreeView *>(view), &items);
+      auto tree = qobject_cast<QTreeView *>(view);
+      collectCells(view->model(), view->rootIndex(), tree, &items, nullptr, {},
+                   role, what == "-shown" ? tree : nullptr);
     } else {
       return fail(interp, QString("gui_get %1: %2 has no items")
                               .arg(name, o->metaObject()->className()));
@@ -926,18 +976,27 @@ int guiGet(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
 }
 
 int guiDrag(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
-  if (argc != 6)
-    return fail(interp, "usage: gui_drag <objName> <x1> <y1> <x2> <y2>");
-  const QString name = QString::fromUtf8(argv[1]);
+  Options o;
+  QString error;
+  if (!parseOptions(argc, argv, {"-button"}, {}, &o, &error) ||
+      o.positional.size() != 5)
+    return fail(interp, "usage: gui_drag <objName> <x1> <y1> <x2> <y2> "
+                        "[-button left|right]");
+  const QString name = o.positional.first();
+  const QString buttonName = o.values.value("-button", "left");
+  if (buttonName != "left" && buttonName != "right")
+    return fail(interp, QString("gui_drag %1: -button must be left or right")
+                            .arg(name));
+  const Qt::MouseButton button =
+      buttonName == "left" ? Qt::LeftButton : Qt::RightButton;
   int c[4];
   for (int i = 0; i < 4; ++i) {
     bool ok{false};
-    c[i] = QString::fromUtf8(argv[i + 2]).toInt(&ok);
+    c[i] = o.positional.at(i + 1).toInt(&ok);
     if (!ok)
       return fail(interp, QString("gui_drag %1: coordinates must be integers")
                               .arg(name));
   }
-  QString error;
   QWidget *w = findWidgetToAct(name, &error);
   if (!w) return fail(interp, QString("gui_drag %1: %2").arg(name, error));
   if (!w->isEnabled())
@@ -947,15 +1006,108 @@ int guiDrag(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
   QWidget *target = mouseTarget(w);
   const QPoint from{c[0], c[1]};
   const QPoint to{c[2], c[3]};
-  sendMouse(target, QEvent::MouseButtonPress, from, Qt::LeftButton,
-            Qt::LeftButton);
+  sendMouse(target, QEvent::MouseButtonPress, from, button, button);
   constexpr int kSteps = 5;
   for (int i = 1; i <= kSteps; ++i)
     sendMouse(target, QEvent::MouseMove, from + (to - from) * i / kSteps,
-              Qt::NoButton, Qt::LeftButton);
-  sendMouse(target, QEvent::MouseButtonRelease, to, Qt::LeftButton,
-            Qt::NoButton);
+              Qt::NoButton, button);
+  sendMouse(target, QEvent::MouseButtonRelease, to, button, Qt::NoButton);
   return succeed(interp);
+}
+
+int guiWheel(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
+  if (argc != 5)
+    return fail(interp, "usage: gui_wheel <objName> <x> <y> <steps>");
+  const QString name = QString::fromUtf8(argv[1]);
+  int c[3];
+  for (int i = 0; i < 3; ++i) {
+    bool ok{false};
+    c[i] = QString::fromUtf8(argv[i + 2]).toInt(&ok);
+    if (!ok)
+      return fail(interp, QString("gui_wheel %1: x, y and steps must be integers")
+                              .arg(name));
+  }
+  QString error;
+  QWidget *w = findWidgetToAct(name, &error);
+  if (!w) return fail(interp, QString("gui_wheel %1: %2").arg(name, error));
+  if (!w->isEnabled())
+    return fail(interp, QString("gui_wheel %1: widget is disabled").arg(name));
+
+  const GuiTestAction act{w};
+  QWidget *target = mouseTarget(w);
+  const QPointF pos{QPoint{c[0], c[1]}};
+  // One step is one notch of a mouse wheel: 15 degrees, 120 units.
+  QWheelEvent event{pos,
+                    QPointF{target->mapToGlobal(pos.toPoint())},
+                    QPoint{},
+                    QPoint{0, c[2] * 120},
+                    Qt::NoButton,
+                    Qt::NoModifier,
+                    Qt::NoScrollPhase,
+                    false};
+  QCoreApplication::sendEvent(target, &event);
+  return succeed(interp);
+}
+
+int guiKey(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
+  if (argc != 3)
+    return fail(interp, "usage: gui_key <objName> <key>, such as Return or Ctrl+S");
+  const QString name = QString::fromUtf8(argv[1]);
+  const QKeySequence sequence{QString::fromUtf8(argv[2])};
+  if (sequence.count() != 1 || sequence[0].key() == Qt::Key_unknown)
+    return fail(interp, QString("gui_key %1: '%2' is not one key")
+                            .arg(name, QString::fromUtf8(argv[2])));
+  QString error;
+  QWidget *w = findWidgetToAct(name, &error);
+  if (!w) return fail(interp, QString("gui_key %1: %2").arg(name, error));
+  if (!w->isEnabled())
+    return fail(interp, QString("gui_key %1: widget is disabled").arg(name));
+
+  const GuiTestAction act{w};
+  focusForTyping(w);
+  const Qt::Key key = sequence[0].key();
+  const Qt::KeyboardModifiers mods = sequence[0].keyboardModifiers();
+  const QString text = (mods & ~Qt::ShiftModifier) || key >= Qt::Key_Escape
+                           ? QString{}
+                           : QString{QChar(int(key))};
+  // Through the window, as typed: a shortcut such as Ctrl+S fires, and the
+  // key goes to the focused widget otherwise.
+  QPointer<QWindow> window = w->window()->windowHandle();
+  qt_handleKeyEvent(window, QEvent::KeyPress, key, mods, text, false, 1);
+  if (window)
+    qt_handleKeyEvent(window, QEvent::KeyRelease, key, mods, text, false, 1);
+  return succeed(interp);
+}
+
+// The pixel position of a Floorplanning grid tile, at the current zoom and pan.
+int guiFpTilePos(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
+  Options o;
+  QString error;
+  if (!parseOptions(argc, argv, {}, {"-rect"}, &o, &error) ||
+      o.positional.size() != 2)
+    return fail(interp, "usage: gui_fp_tile_pos <x> <y> [-rect]");
+  bool okX{false};
+  bool okY{false};
+  const int x = o.positional.at(0).toInt(&okX);
+  const int y = o.positional.at(1).toInt(&okY);
+  if (!okX || !okY)
+    return fail(interp, "gui_fp_tile_pos: x and y must be integers");
+  const QString grid{"fpDeviceGrid"};
+  QWidget *w = findWidgetToAct(grid, &error);
+  if (!w) return fail(interp, QString("gui_fp_tile_pos: %1").arg(error));
+  QRect rect;
+  if (!QMetaObject::invokeMethod(w, "tileRect", Q_RETURN_ARG(QRect, rect),
+                                 Q_ARG(int, x), Q_ARG(int, y)))
+    return fail(interp, QString("gui_fp_tile_pos: %1 has no tileRect")
+                            .arg(describe(w)));
+  const QList<int> values =
+      o.flags.contains("-rect")
+          ? QList<int>{rect.x(), rect.y(), rect.width(), rect.height()}
+          : QList<int>{rect.center().x(), rect.center().y()};
+  Tcl_Obj *list = Tcl_NewListObj(0, nullptr);
+  for (int v : values) Tcl_ListObjAppendElement(interp, list, Tcl_NewIntObj(v));
+  Tcl_SetObjResult(interp, list);
+  return TCL_OK;
 }
 
 int guiWaitFor(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
@@ -1397,7 +1549,8 @@ void registerGuiTestCommands(Tcl_Interp *interp) {
   static const QSet<QString> actions{"gui_click",  "gui_set_text",
                                      "gui_select", "gui_trigger_action",
                                      "gui_drag",   "gui_dialog",
-                                     "gui_menu"};
+                                     "gui_menu",   "gui_wheel",
+                                     "gui_key"};
   const std::pair<const char *, Tcl_CmdProc *> commands[] = {
       {"gui_find", guiFind},
       {"gui_click", guiClick},
@@ -1406,6 +1559,9 @@ void registerGuiTestCommands(Tcl_Interp *interp) {
       {"gui_trigger_action", guiTriggerAction},
       {"gui_get", guiGet},
       {"gui_drag", guiDrag},
+      {"gui_wheel", guiWheel},
+      {"gui_key", guiKey},
+      {"gui_fp_tile_pos", guiFpTilePos},
       {"gui_wait_for", guiWaitFor},
       {"gui_assert", guiAssert},
       {"gui_warn", guiWarn},

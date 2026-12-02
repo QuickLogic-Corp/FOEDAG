@@ -6,6 +6,7 @@
 #include <QStyle>
 #include <QHBoxLayout>
 #include <QMessageBox>
+#include <QStyledItemDelegate>
 #include <QToolButton>
 
 #include <array>
@@ -22,6 +23,18 @@ constexpr auto kNameWidthSample = "partition_00";
 // The horizontal text margin a table cell puts either side of its text.
 constexpr int kCellTextMargin = 12;
 
+// Names the in-place name editor, which GUI tests type the partition name into.
+class NameEditorDelegate : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    QWidget* createEditor(QWidget* parent, const QStyleOptionViewItem& option,
+                          const QModelIndex& index) const override {
+        QWidget* editor = QStyledItemDelegate::createEditor(parent, option, index);
+        if (editor) editor->setObjectName("fpPartitionNameEditor");
+        return editor;
+    }
+};
+
 }  // namespace
 
 PartitionsListWidget::PartitionsListWidget(QWidget* parent)
@@ -34,6 +47,8 @@ PartitionsListWidget::PartitionsListWidget(QWidget* parent)
     layout->setSpacing(m);
     layout->addWidget(new QLabel(tr("Partitions:")));
     layout->addWidget(m_tableWidget);
+    m_tableWidget->setObjectName("fpPartitions");
+    m_tableWidget->setItemDelegateForColumn(Column::Name, new NameEditorDelegate(m_tableWidget));
 
     // [aurora2#1725 stage P7] Sits under the table and names the source of the CLB/DSP/BRAM
     // figures. Filled by updateResourceSourceLabel() on every repopulate.
@@ -151,6 +166,7 @@ QWidget* PartitionsListWidget::buildRemoveButton(int partitionId, const QString&
                                                  bool wellFormed)
 {
     QToolButton* button = new QToolButton;
+    button->setObjectName("fpDeletePartition_" + name);
     button->setIcon(QIcon(":/delete-10402_32.png"));   // trash bin: this deletes, not clears
     button->setAutoRaise(true);   // flat until hovered, so a column of these is not noisy
     button->setToolTip(tr("Delete partition '%1'").arg(name));
@@ -190,6 +206,7 @@ void PartitionsListWidget::buildNewPartitionRow(int row)
     m_tableWidget->setItem(row, Column::Name, nameCell);
 
     QToolButton* button = new QToolButton;
+    button->setObjectName("fpNewPartition");
     button->setIcon(QIcon(":/add.png"));
     button->setText(tr("New partition"));
     button->setToolTipDuration(-1);

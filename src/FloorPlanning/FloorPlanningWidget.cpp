@@ -81,6 +81,8 @@ FloorPlanningWidget::FloorPlanningWidget(const QString& projectName, QWidget* pa
     m_partitionResourcesWidget->setContext(m_deviceWidget->context());
     m_partitionResourcesWidget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     m_partitionResourcesWidget->setViewLabelTemplate(tr("Partition '%1' netlist:"));
+    m_synthResourcesWidget->setObjectNamePrefix("fpRtl");
+    m_partitionResourcesWidget->setObjectNamePrefix("fpPartitionRtl");
     rightPaneLayout->addWidget(m_partitionResourcesWidget);
 
     m_issuesListWidget = new IssuesListWidget;
@@ -274,6 +276,7 @@ FloorPlanningWidget::FloorPlanningWidget(const QString& projectName, QWidget* pa
     QMenu* optionsMenu = new QMenu(this);
 
     m_actShowAtomList = optionsMenu->addAction(tr("Show Atom List and Primitive columns"));
+    m_actShowAtomList->setObjectName("fpShowAtomList");
     m_actShowAtomList->setCheckable(true);
     m_actShowAtomList->setToolTip(
         tr("Debug: show each instance's netlist atom names, and each atom's\n"
@@ -306,6 +309,20 @@ FloorPlanningWidget::FloorPlanningWidget(const QString& projectName, QWidget* pa
     // Opens on the first click rather than on a press-and-hold.
     bnOptions->setPopupMode(QToolButton::InstantPopup);
     m_synthResourcesWidget->addHeaderWidget(bnOptions);
+
+    actLoadQdc->setObjectName("fpLoadQdc");
+    m_actSaveQdc->setObjectName("fpSaveQdc");
+    actLeft->setObjectName("fpPanLeft");
+    actRight->setObjectName("fpPanRight");
+    actDown->setObjectName("fpPanDown");
+    actUp->setObjectName("fpPanUp");
+    actZoomIn->setObjectName("fpZoomIn");
+    actZoomOut->setObjectName("fpZoomOut");
+    actZoomFit->setObjectName("fpZoomFit");
+    m_actZoomInRegion->setObjectName("fpZoomToArea");
+    m_actPartitionColor->setObjectName("fpPartitionColor");
+    m_actDrawRegion->setObjectName("fpAddRegion");
+    m_actRemoveSelectedRegion->setObjectName("fpRemoveRegion");
 
     // Separators where the old layout inserted fixed 20px gaps: they group the same way,
     // and unlike a gap they carry over into the extension menu when the group overflows.

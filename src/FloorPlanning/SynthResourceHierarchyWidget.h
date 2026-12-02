@@ -93,6 +93,10 @@ public:
     // Appends `widget` at the right end of the row above the tree.
     void addHeaderWidget(QWidget* widget);
 
+    // Names the tree and its controls <prefix>Tree, <prefix>Filter, <prefix>Expand and
+    // <prefix>FindAtom, so GUI tests tell this tree from another one in the same window.
+    void setObjectNamePrefix(const QString& prefix);
+
     // [aurora2#1725] What build() found while matching RTL leaves to atoms: the leaves with
     // no atoms at all, split by whether stage P4 accounts for them. Reported by
     // FloorPlanningWidget rather than logged from here, because it owns two of these trees

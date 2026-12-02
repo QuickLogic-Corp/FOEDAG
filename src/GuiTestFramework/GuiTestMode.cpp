@@ -64,11 +64,11 @@ bool isGenGoldensMode() {
   return qgetenv("GUI_TEST_FRAMEWORK_GOLDEN") == "update";
 }
 
-void fixWindowSize(QWidget *mainWindow) {
-  if (!active || !mainWindow) return;
+void fixWindowSize(QWidget *window) {
+  if (!active || !window) return;
   // The main window maximizes itself, and the offscreen screen is small.
-  mainWindow->setWindowState(Qt::WindowNoState);
-  mainWindow->resize(kWindowWidth, kWindowHeight);
+  window->setWindowState(Qt::WindowNoState);
+  window->resize(kWindowWidth, kWindowHeight);
 }
 
 }  // namespace FOEDAG::GuiTestMode
