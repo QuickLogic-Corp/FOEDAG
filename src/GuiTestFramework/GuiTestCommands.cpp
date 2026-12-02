@@ -596,6 +596,20 @@ int clickDockTab(Tcl_Interp *interp, const QString &name) {
   return succeed(interp);
 }
 
+}  // namespace
+
+QRect checkIndicatorRect(QAbstractItemView *view, const QModelIndex &index) {
+  QStyleOptionViewItem option;
+  option.initFrom(view);
+  option.rect = view->visualRect(index);
+  option.features |= QStyleOptionViewItem::HasCheckIndicator;
+  option.checkState = index.data(Qt::CheckStateRole).value<Qt::CheckState>();
+  return view->style()->subElementRect(QStyle::SE_ItemViewItemCheckIndicator,
+                                       &option, view);
+}
+
+namespace {
+
 int guiClick(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
   Options o;
   QString error;
@@ -663,15 +677,7 @@ int guiClick(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
       if (!(index.flags() & Qt::ItemIsUserCheckable))
         return fail(interp, QString("gui_click %1: item '%2' has no checkbox")
                                 .arg(name, item));
-      QStyleOptionViewItem option;
-      option.initFrom(view);
-      option.rect = view->visualRect(index);
-      option.features |= QStyleOptionViewItem::HasCheckIndicator;
-      option.checkState = index.data(Qt::CheckStateRole).value<Qt::CheckState>();
-      pos = view->style()
-                ->subElementRect(QStyle::SE_ItemViewItemCheckIndicator,
-                                 &option, view)
-                .center();
+      pos = checkIndicatorRect(view, index).center();
     }
   }
 
@@ -1083,9 +1089,20 @@ int guiKey(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
 int guiFpTilePos(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
   Options o;
   QString error;
-  if (!parseOptions(argc, argv, {}, {"-rect"}, &o, &error) ||
-      o.positional.size() != 2)
-    return fail(interp, "usage: gui_fp_tile_pos <x> <y> [-rect]");
+  if (!parseOptions(argc, argv, {"-offset"}, {"-rect"}, &o, &error) ||
+      o.positional.size() != 2 ||
+      (o.flags.contains("-rect") && o.values.contains("-offset")))
+    return fail(interp,
+                "usage: gui_fp_tile_pos <x> <y> [-rect | -offset {dx dy}]");
+  QPoint offset;
+  if (o.values.contains("-offset")) {
+    const QStringList d = o.values.value("-offset").split(' ', Qt::SkipEmptyParts);
+    bool okX{false};
+    bool okY{false};
+    if (d.size() == 2) offset = {d.at(0).toInt(&okX), d.at(1).toInt(&okY)};
+    if (!okX || !okY)
+      return fail(interp, "gui_fp_tile_pos: -offset takes {dx dy}, in pixels");
+  }
   bool okX{false};
   bool okY{false};
   const int x = o.positional.at(0).toInt(&okX);
@@ -1103,7 +1120,8 @@ int guiFpTilePos(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
   const QList<int> values =
       o.flags.contains("-rect")
           ? QList<int>{rect.x(), rect.y(), rect.width(), rect.height()}
-          : QList<int>{rect.center().x(), rect.center().y()};
+          : QList<int>{rect.center().x() + offset.x(),
+                       rect.center().y() + offset.y()};
   Tcl_Obj *list = Tcl_NewListObj(0, nullptr);
   for (int v : values) Tcl_ListObjAppendElement(interp, list, Tcl_NewIntObj(v));
   Tcl_SetObjResult(interp, list);

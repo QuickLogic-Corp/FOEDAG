@@ -243,12 +243,14 @@ bool test_partition(const fp::Tile::Index& bottomLeftIndex, const fp::Tile::Inde
 
     device.addPartition(partition);
 
+    QTemporaryDir dir;
+    const std::string path = dir.filePath(QString::fromStdString(expectedRegionStr + ".qdc")).toStdString();
     fp::QdcSerializer qdc;
-    qdc.save(device, expectedRegionStr+".qdc");
+    qdc.save(device, path);
 
     fp::DeviceGrid newDevice(descriptor);
 
-    std::vector<std::string> lines = qdc.readCommands(expectedRegionStr+".qdc");
+    std::vector<std::string> lines = qdc.readCommands(path);
     qdc.load(newDevice, lines);
 
     if(1 != lines.size()) {
@@ -2932,6 +2934,25 @@ TEST(DeviceGridMouse, AddRegionDrawsOneRegionThenSwitchesOff)
 
     leftDrag(&f.grid, f.tileCenter(2, 8), f.tileCenter(5, 10));
     EXPECT_EQ(f.regionCount(), 1u) << "a second region needs a second press of +";
+}
+
+// U-003: tileRect gives the pixels gui_fp_tile_pos reports. A drag from just
+// outside tile (2,2) to just outside tile (4,4), after a zoom-fit, draws a
+// region of exactly those tiles.
+TEST(DeviceGridMouse, ADragAroundTileRectsDrawsThoseTiles)
+{
+    GridFixture f;
+    f.grid.createNewPartition("p1");
+    f.grid.zoomFit();
+    f.grid.setDrawRegionMode(true);
+    const QRect bottomLeft = f.grid.tileRect(2, 2);
+    const QRect topRight = f.grid.tileRect(4, 4);
+    leftDrag(&f.grid, QPointF(bottomLeft.left() - 1, bottomLeft.bottom() + 1),
+             QPointF(topRight.right() + 1, topRight.top() - 1));
+    ASSERT_EQ(f.regionCount(), 1u);
+    const fp::RegionPtr region = f.partitions.begin()->second->regions().begin()->second;
+    EXPECT_TRUE(region->bottomLeftTileIndex() == (fp::Tile::Index{2, 2}));
+    EXPECT_TRUE(region->topRightTileIndex() == (fp::Tile::Index{4, 4}));
 }
 
 TEST(DeviceGridMouse, AStrayClickInAddRegionModeKeepsTheMode)

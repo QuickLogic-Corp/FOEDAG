@@ -359,6 +359,8 @@ SynthResourceHierarchyWidget::SynthResourceHierarchyWidget(int flags, QWidget* p
     toolbarLayout->addWidget(m_leFindAtom);
     QObject::connect(m_leFindAtom, &QLineEdit::returnPressed, this,
                      [this]() { findAtom(m_leFindAtom->text()); });
+    // Return does more here than finish the text: it selects the next match.
+    m_leFindAtom->setProperty("returnKeyActs", true);
     QObject::connect(m_leFindAtom, &QLineEdit::textChanged, this,
                      [this](const QString& text) { showItemsWithAtom(text); });
 

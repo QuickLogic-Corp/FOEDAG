@@ -46,6 +46,9 @@ void applyToApplication() {
        {Qt::UI_AnimateCombo, Qt::UI_AnimateMenu, Qt::UI_AnimateTooltip,
         Qt::UI_FadeMenu, Qt::UI_FadeTooltip})
     QApplication::setEffectEnabled(effect, false);
+  // For the application's own animations, such as Floorplanning's scroll to
+  // a partition, which would make a replay depend on timing.
+  qApp->setProperty("disableAnimations", true);
 }
 
 bool isActive() { return active; }

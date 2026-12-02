@@ -465,6 +465,31 @@ TEST(GuiTestCommands, SelectRefusesABadColumn) {
   Tcl_DeleteInterp(interp);
 }
 
+// The commands Floorplanning scenarios use refuse bad arguments before they
+// look for a widget.
+TEST(GuiTestCommands, FloorplanCommandsRefuseBadArguments) {
+  Tcl_Interp *interp = Tcl_CreateInterp();
+  registerGuiTestCommands(interp);
+  const std::pair<const char *, const char *> cases[] = {
+      {"gui_fp_tile_pos 1 2 -offset {1}",
+       "gui_fp_tile_pos: -offset takes {dx dy}, in pixels"},
+      {"gui_fp_tile_pos 1 2 -rect -offset {1 1}",
+       "usage: gui_fp_tile_pos <x> <y> [-rect | -offset {dx dy}]"},
+      {"gui_fp_tile_pos a 2", "gui_fp_tile_pos: x and y must be integers"},
+      {"gui_key grid NoSuchKey", "gui_key grid: 'NoSuchKey' is not one key"},
+      {"gui_wheel grid 1 2 x", "gui_wheel grid: x, y and steps must be integers"},
+      {"gui_drag grid 1 2 3 4 -button middle",
+       "gui_drag grid: -button must be left or right"},
+      {"gui_click tree -check", "gui_click tree: -check is for a single left "
+                                "click on an -item"},
+  };
+  for (const auto &[command, message] : cases) {
+    EXPECT_EQ(Tcl_Eval(interp, command), TCL_ERROR) << command;
+    EXPECT_STREQ(Tcl_GetStringResult(interp), message) << command;
+  }
+  Tcl_DeleteInterp(interp);
+}
+
 // gui_warn logs a false check and lets the run go on; it still fails on an
 // expression it cannot evaluate, which is a script error.
 TEST(GuiTestCommands, WarnLogsAFalseCheckAndDoesNotFail) {

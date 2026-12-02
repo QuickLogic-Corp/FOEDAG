@@ -24,7 +24,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <QFile>
 #include <QList>
 #include <QObject>
+#include <QPoint>
 #include <QPointer>
+#include <QRect>
 #include <QStringList>
 #include <functional>
 #include <memory>
@@ -32,7 +34,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 class QAbstractButton;
 class QAction;
 class QIODevice;
+class QKeyEvent;
 class QMouseEvent;
+class QShortcut;
+class QWheelEvent;
 class QWidget;
 
 namespace FOEDAG {
@@ -135,6 +140,11 @@ class GuiRecorder : public QObject {
   void supersede(const QString &key);
   void onDoubleClick(QObject *watched, const QMouseEvent *event);
   void onRightPress(QObject *watched, const QMouseEvent *event);
+  void onGridPress(QObject *watched, const QMouseEvent *event);
+  void onGridRelease(QObject *watched, const QMouseEvent *event);
+  void onWheel(QObject *watched, const QWheelEvent *event);
+  void onKey(QObject *watched, const QKeyEvent *event);
+  void onShortcut(QShortcut *shortcut, const QEvent *event);
   void watch(QWidget *widget);
   void watch(QAction *action);
   void onButton(QAbstractButton *button);
@@ -158,6 +168,13 @@ class GuiRecorder : public QObject {
   QPointer<QAbstractButton> m_pressed;
   QPointer<QObject> m_unfocused;
   int m_pressFrame{0};
+  // A press on a tile grid, recorded as a click or a drag on its release.
+  QPointer<QWidget> m_gridPress;
+  int m_gridPressButton{0};
+  QPoint m_gridPressPos;
+  QPoint m_gridPressTile;
+  QPoint m_gridPressCentre;  // of m_gridPressTile
+  QRect m_gridPressOrigin;   // tile (0, 0), to tell whether the view moved
   QList<Milestone> m_milestones;
   quint64 m_seq{0};
   quint64 m_writtenSeq{0};
@@ -169,6 +186,9 @@ class GuiRecorder : public QObject {
   std::function<qint64()> m_clock;
   QElapsedTimer m_started;
 };
+
+// A widget property: Return in this field acts, so it is recorded as gui_key.
+constexpr const char *kRecordReturnProperty = "returnKeyActs";
 
 // Tcl list quoting, so recorded lines are canonical.
 QString tclWord(const QString &word);
