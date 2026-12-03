@@ -105,7 +105,7 @@ class MainWindow : public QMainWindow, public TopLevelInterface {
   void slotTabChanged(int index);
   void handleProjectOpened();
   void onShowWelcomePage(bool show);
-  void onRunProjectRequested(const QString& project);
+  void onOpenProjectRequested(const QString& project, bool run);
   void startProject(bool simulation);
   void onShowStopMessage(bool showStopCompilationMsg);
   void bitstreamEnable(bool enable);
@@ -139,7 +139,7 @@ class MainWindow : public QMainWindow, public TopLevelInterface {
 
  signals:
   void projectOpened();
-  void runProjectRequested(const QString& project);
+  void openProjectRequested(const QString& project, bool run);
 
  private: /* Menu bar builders */
   void updateViewMenu();
