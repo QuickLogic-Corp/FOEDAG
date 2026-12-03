@@ -110,9 +110,28 @@ void TaskTableView::setModel(QAbstractItemModel *model) {
     auto statusIndex = this->model()->index(i, StatusCol);
     // Table view can't play gif animations automatically, so we set QLabel,
     // which can.
-    setIndexWidget(statusIndex, new QLabel);
+    auto statusLabel = new QLabel;
+    setIndexWidget(statusIndex, statusLabel);
     auto task = m_taskManager->task(statusIndex.data(TaskId).toUInt());
     connect(task, &Task::enableChanged, this, [this]() { update(); });
+    // The status is shown only as an icon; the property lets GUI scenarios
+    // read it with `gui_get taskStatus_<title> status`.
+    if (task && task->type() == TaskType::Action) {
+      statusLabel->setObjectName("taskStatus_" + task->title());
+      auto setStatus = [statusLabel](TaskStatus status) {
+        QString name;
+        switch (status) {
+          case TaskStatus::None: name = "None"; break;
+          case TaskStatus::InProgress: name = "InProgress"; break;
+          case TaskStatus::Success: name = "Success"; break;
+          case TaskStatus::Fail: name = "Fail"; break;
+          case TaskStatus::Dirty: name = "Dirty"; break;
+        }
+        statusLabel->setProperty("status", name);
+      };
+      setStatus(task->status());
+      connect(task, &Task::statusChanged, statusLabel, setStatus);
+    }
     if (task && ((task->type() == TaskType::Settings) ||
                  (task->type() == TaskType::Button))) {
       auto index = this->model()->index(i, TitleCol);
@@ -146,6 +165,7 @@ void TaskTableView::customMenuRequested(const QPoint &pos) {
       return;
 
     QMenu *menu = new QMenu(this);
+    menu->setObjectName("taskContextMenu");
     if (task->isEnable()) {
       if (task->type() != TaskType::None) {
         QAction *start = new QAction("Run", this);
@@ -237,8 +257,9 @@ void TaskTableView::addTaskLogAction(QMenu *menu, FOEDAG::Task *task) {
       std::set<std::string> profiles = finder.profiles();
       connect(viewLog, &QAction::triggered, this,
         [this, profiles, logFilePath]() {
-          QString selectedProfile = DialogUtils::execUserSelectionOfActiveProfile(profiles);
-          std::string resolvedLogFilePath = StringUtils::replaceAll(logFilePath.toStdString(), "*", "_" + selectedProfile.toStdString());
+          const auto selectedProfile = DialogUtils::execUserSelectionOfActiveProfile(profiles);
+          if (!selectedProfile) return;
+          std::string resolvedLogFilePath = StringUtils::replaceAll(logFilePath.toStdString(), "*", "_" + selectedProfile->toStdString());
           emit ViewFileRequested(QString::fromStdString(resolvedLogFilePath));
       });
     }
@@ -267,8 +288,8 @@ void TaskTableView::addTaskLogAction(QMenu *menu, FOEDAG::Task *task) {
     QAction *interactivePathAnalysisAction = new QAction(tr("View Interactive Path Analysis"), this);
     connect(interactivePathAnalysisAction, &QAction::triggered, this,
             [this, profiles]() {
-              QString selectedProfile = DialogUtils::execUserSelectionOfActiveProfile(profiles);
-              emit ViewInteractivePathAnalysisRequested(selectedProfile); 
+              const auto selectedProfile = DialogUtils::execUserSelectionOfActiveProfile(profiles);
+              if (selectedProfile) emit ViewInteractivePathAnalysisRequested(*selectedProfile);
             });
     interactivePathAnalysisAction->setEnabled(logExists);
     menu->addAction(interactivePathAnalysisAction);

@@ -9,16 +9,13 @@
 
 namespace FOEDAG {
 
-QString DialogUtils::execUserSelectionOfActiveProfile(const std::set<std::string>& profiles)
+std::optional<QString> DialogUtils::execUserSelectionOfActiveProfile(const std::set<std::string>& profiles)
 {
-    QString profile{""}; // default profile, when no multiple report is enabled
-    if (!profiles.empty()) {
-        SelectionDialog dialog("Select profile", profiles, nullptr);
-        if (dialog.exec() == QDialog::Accepted) {
-            profile = dialog.selectedText();
-        }
-    }
-    return profile;
+    if (profiles.empty()) return QString{}; // default profile, when no multiple report is enabled
+    SelectionDialog dialog("Select profile", profiles, nullptr);
+    dialog.setObjectName("profileSelectionDialog");
+    if (dialog.exec() != QDialog::Accepted) return std::nullopt;
+    return dialog.selectedText();
 }
 
 } // namespace FOEDAG

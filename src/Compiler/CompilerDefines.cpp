@@ -64,7 +64,9 @@ QTableView *FOEDAG::prepareCompilerView(Compiler *compiler,
             TimingAnalysisReportManager* taReportManager = dynamic_cast<TimingAnalysisReportManager*>(reportManager.get());
             if (taReportManager) {
               if (reportId == taReportManager->timingReportId()) {
-                profile = DialogUtils::execUserSelectionOfActiveProfile(finder.profiles());
+                const auto selected = DialogUtils::execUserSelectionOfActiveProfile(finder.profiles());
+                if (!selected) return;
+                profile = *selected;
               }
             }
           }
