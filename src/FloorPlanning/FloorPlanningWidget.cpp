@@ -355,6 +355,7 @@ FloorPlanningWidget::FloorPlanningWidget(const QString& projectName, QWidget* pa
     bodyLayout->setSpacing(m);
 
     QWidget* deviceWidgetContainer = new QWidget;
+    deviceWidgetContainer->setObjectName("fpDevicePane");
     QVBoxLayout* deviceWidgetContainerLayout = new QVBoxLayout;
     deviceWidgetContainerLayout->setContentsMargins(m,m,m,m);
     deviceWidgetContainerLayout->setSpacing(m);
