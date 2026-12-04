@@ -339,13 +339,23 @@ void TaskManager::runNext(TaskStatus status) {
 
   const bool finished =
       (status == TaskStatus::Success || status == TaskStatus::Fail);
+  if (finished) emit taskDone(taskId(t), t->status());
+
+  // Only a task of the running sequence moves that sequence on. A compile
+  // command runs on its own worker thread and reports its status through a
+  // queued connection, so a task started outside the sequence (each ipgenerate
+  // replayed when a project opens, an IP generated from the configurator) can
+  // report while the sequence runs. Advancing on it would trigger the
+  // sequence's current task a second time, and a failure of it would drop the
+  // rest of the sequence. With no sequence running (a Tcl script driving the
+  // tasks itself) every task still counts.
+  if (!m_runStack.isEmpty() && !m_runStack.contains(t)) return;
+
   if (!finished) {
     if (status == TaskStatus::InProgress && counter == 0 && m_taskCount != 0)
       emit progress(counter, m_taskCount,
                     QString("%1 Running").arg(t->title()));
     return;
-  } else {
-    emit taskDone(taskId(t), t->status());
   }
 
   QString statusStr{"Complete"};
@@ -370,6 +380,10 @@ void TaskManager::runNext(TaskStatus status) {
 void TaskManager::run() {
   if (!m_runStack.isEmpty()) {
     auto task = m_runStack.first();
+    // A task that is still running is waited for, not started again:
+    // cleanDownStreamStatus() would reset it to None and so defeat the
+    // InProgress check in Task::trigger(), starting a second, concurrent run.
+    if (task->status() == TaskStatus::InProgress) return;
     cleanDownStreamStatus(task);
     task->trigger();
   }

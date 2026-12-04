@@ -246,8 +246,8 @@ MainWindow::MainWindow(Session* session)
 
   connect(this, &MainWindow::projectOpened, this,
           &MainWindow::handleProjectOpened);
-  connect(this, &MainWindow::runProjectRequested, this,
-          &MainWindow::onRunProjectRequested, Qt::QueuedConnection);
+  connect(this, &MainWindow::openProjectRequested, this,
+          &MainWindow::onOpenProjectRequested, Qt::QueuedConnection);
   connect(DesignFileWatcher::Instance(), &DesignFileWatcher::designFilesChanged,
           this, &MainWindow::onDesignFilesChanged);
   connect(DesignFileWatcher::Instance(), &DesignFileWatcher::designCreated,
@@ -594,7 +594,7 @@ void MainWindow::cleanUpDockWidgets(std::vector<QDockWidget*>& dockWidgets) {
 void MainWindow::openProject(const QString& project, bool delayedOpen,
                              bool run) {
   if (delayedOpen) {
-    emit runProjectRequested(project);
+    emit openProjectRequested(project, run);
     return;
   }
 
@@ -626,8 +626,8 @@ bool MainWindow::isRunning() const {
          m_console->isRunning();
 }
 
-void MainWindow::onRunProjectRequested(const QString& project) {
-  openProject(project, false, true);
+void MainWindow::onOpenProjectRequested(const QString& project, bool run) {
+  openProject(project, false, run);
 }
 
 void MainWindow::stopCompilation() {
