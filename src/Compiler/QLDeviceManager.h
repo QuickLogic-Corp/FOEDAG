@@ -479,6 +479,10 @@ class QLDeviceManager : public QObject {
   std::filesystem::path deviceSBTemplatesDir(QLDeviceTarget device_target = QLDeviceTarget());
   std::filesystem::path deviceVPRRRGraphFile(QLDeviceTarget device_target = QLDeviceTarget());
   std::filesystem::path deviceVPRRouterLookaheadFile(QLDeviceTarget device_target = QLDeviceTarget());
+  // VPR routing channel width of the device: vpr/route/route_chan_width in the device's own
+  // aurora/settings_template.json. It describes the silicon, so a value in the project settings
+  // is not used (only as a fallback for device data without one).
+  std::string deviceRouteChanWidth(QLDeviceTarget device_target = QLDeviceTarget());
 
   // future use (not file access APIs, but used together with them)
   QLDeviceType deviceTypeTreeElement(QLDeviceTarget device_target = QLDeviceTarget());

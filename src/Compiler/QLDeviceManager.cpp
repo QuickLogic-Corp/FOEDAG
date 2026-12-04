@@ -6054,12 +6054,7 @@ std::filesystem::path QLDeviceManager::deviceVPRRRGraphFile(QLDeviceTarget devic
 
   // 1. check for specific layout and channelwidth
   // (**not** using the json value): <layoutname>_rr_graph_<channelwidth>.bin
-  // get current channelwidth from JSON settings:
-  std::string route_chan_width;
-  if( !QLSettingsManager::getStringValue("vpr", "route", "route_chan_width").empty() ) {
-
-    route_chan_width = QLSettingsManager::getStringValue("vpr", "route", "route_chan_width");
-  }
+  std::string route_chan_width = deviceRouteChanWidth(device_target);
   vpr_rr_graph_file_path = 
       deviceVariantDirPath(device_target) /
       std::string(device_target.device_variant_layout.name + "_rr_graph" + "_" + route_chan_width +".bin");
@@ -6174,12 +6169,7 @@ std::filesystem::path QLDeviceManager::deviceVPRRouterLookaheadFile(QLDeviceTarg
 
   // 1. check for specific layout and channelwidth
   // (**not** using the json value): <layoutname>_router_lookahead_<channelwidth>.bin
-  // get current channelwidth from JSON settings:
-  std::string route_chan_width;
-  if( !QLSettingsManager::getStringValue("vpr", "route", "route_chan_width").empty() ) {
-
-    route_chan_width = QLSettingsManager::getStringValue("vpr", "route", "route_chan_width");
-  }
+  std::string route_chan_width = deviceRouteChanWidth(device_target);
   vpr_router_lookahead_file_path = 
       deviceVariantDirPath(device_target) /
       std::string(device_target.device_variant_layout.name + "_router_lookahead" + "_" + route_chan_width +".bin");
@@ -6226,6 +6216,52 @@ std::filesystem::path QLDeviceManager::deviceVPRRouterLookaheadFile(QLDeviceTarg
   // std::cout << "[zyxw]" << "using vpr router_lookahead file: " << vpr_router_lookahead_file_path.string() << std::endl;
 
   return vpr_router_lookahead_file_path;
+}
+
+
+std::string QLDeviceManager::deviceRouteChanWidth(QLDeviceTarget device_target) {
+
+  if( !isDeviceTargetValid(device_target) ) {
+    device_target = this->device_target;
+  }
+
+  const std::string project_value = QLSettingsManager::getStringValue("vpr", "route", "route_chan_width");
+
+  std::string device_value;
+  const std::filesystem::path settings_template_path =
+      deviceTypeDirPath(device_target) / "aurora" / "settings_template.json";
+  if(FileUtils::FileExists(settings_template_path)) {
+    try {
+      std::ifstream settings_template_ifstream(settings_template_path.string());
+      const json settings_template = json::parse(settings_template_ifstream);
+      const json& setting = settings_template.at("vpr").at("route").at("route_chan_width");
+      if(setting.contains("userValue")) {
+        device_value = setting["userValue"].get<std::string>();
+      }
+      else if(setting.contains("default")) {
+        device_value = setting["default"].get<std::string>();
+      }
+    }
+    catch (const json::exception&) {
+      device_value.clear();
+    }
+  }
+
+  if(device_value.empty()) {
+    return project_value;
+  }
+
+  // say once per project/device pair that an older project's own value is not used
+  static std::string reported;
+  if(!project_value.empty() && project_value != device_value &&
+     reported != project_value + "/" + device_value) {
+    reported = project_value + "/" + device_value;
+    CompilerOpenFPGA_ql* compiler = static_cast<CompilerOpenFPGA_ql*>(GlobalSession->GetCompiler());
+    compiler->Message("Routing channel width " + device_value + " is set by the device; " +
+                      "route_chan_width " + project_value + " in the project settings is not used.");
+  }
+
+  return device_value;
 }
 
 

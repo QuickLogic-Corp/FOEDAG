@@ -3709,10 +3709,11 @@ std::tuple<std::string, std::string> CompilerOpenFPGA_ql::BaseVprCommandLEGACY(Q
   // parse vpr place options: nothing here
 
   // parse vpr route options
-  if( !QLSettingsManager::getStringValue("vpr", "route", "route_chan_width").empty() ) {
+  const std::string route_chan_width = QLDeviceManager::getInstance()->deviceRouteChanWidth(device_target);
+  if( !route_chan_width.empty() ) {
     vpr_options += std::string(" --route_chan_width") + 
                    std::string(" ") + 
-                   QLSettingsManager::getStringValue("vpr", "route", "route_chan_width");
+                   route_chan_width;
   }
 
   if( !QLSettingsManager::getStringValue("vpr", "route", "max_router_iterations").empty() ) {
@@ -4177,8 +4178,9 @@ CommandWrapperPtr CompilerOpenFPGA_ql::BaseVprCommand(QLDeviceTarget device_targ
   // parse vpr place options: nothing here
 
   // parse vpr route options
-  if( !QLSettingsManager::getStringValue("vpr", "route", "route_chan_width").empty() ) {
-    command->append("--route_chan_width", QLSettingsManager::getStringValue("vpr", "route", "route_chan_width"));
+  const std::string route_chan_width = QLDeviceManager::getInstance()->deviceRouteChanWidth(device_target);
+  if( !route_chan_width.empty() ) {
+    command->append("--route_chan_width", route_chan_width);
   }
 
   if( !QLSettingsManager::getStringValue("vpr", "route", "max_router_iterations").empty() ) {
