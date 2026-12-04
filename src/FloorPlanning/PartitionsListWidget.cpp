@@ -133,7 +133,9 @@ PartitionsListWidget::PartitionsListWidget(QWidget* parent)
                 QString candidate = item->text();
 
                 if (oldText != candidate) {
-                    if (isPartitionNameUnique(candidate)) {
+                    if (candidate.trimmed().isEmpty()) {
+                        item->setText(oldText);
+                    } else if (isPartitionNameUnique(candidate)) {
                         item->setData(Qt::UserRole, candidate);
                         const int id = getId(oldText);
                         m_selectedIdBackupOpt = id;
