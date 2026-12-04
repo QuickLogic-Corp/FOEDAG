@@ -835,6 +835,12 @@ void QLSettingsManager::populateSettingsWidget() {
               continue;
           }
 
+          // the routing channel width comes from the device (QLDeviceManager::deviceRouteChanWidth),
+          // so older templates and project files that still list it do not show it either
+          if(categoryId == "vpr" && subcategoryId == "route" && widgetId == "route_chan_width") {
+              continue;
+          }
+
           // TODO: auto-populate sta_p_v_t_corner, and sta_voltage_threshold in GUI mode.
           // if(categoryId == "vpr" && subcategoryId == "analysis" && widgetId == "sta_p_v_t_corner") {
           //   // std::vector<QLDeviceVariant> device_variants = listDeviceVariants(family,
