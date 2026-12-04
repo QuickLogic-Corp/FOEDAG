@@ -28,6 +28,7 @@ class QModelIndex;
 class QObject;
 class QRect;
 class QTabBar;
+class QTreeView;
 struct Tcl_Interp;
 
 namespace FOEDAG {
@@ -41,6 +42,9 @@ QString guiDisplayedText(QObject *object, bool *ok);
 
 // Where a click toggles the checkbox of `index`, in `view`'s viewport.
 QRect checkIndicatorRect(QAbstractItemView *view, const QModelIndex &index);
+
+// Where a click expands or collapses `index`, in `view`'s viewport.
+QRect branchIndicatorRect(const QTreeView *view, const QModelIndex &index);
 
 // The dock that tab `index` of a main window's dock tab bar shows, matched by
 // title; nullptr when `bar` is not such a bar or the title is not unique.

@@ -1245,6 +1245,7 @@ void SynthResourceHierarchyWidget::addHeaderWidget(QWidget* widget)
 
 void SynthResourceHierarchyWidget::setObjectNamePrefix(const QString& prefix)
 {
+    setObjectName(prefix + "Pane");
     m_view->setObjectName(prefix + "Tree");
     m_bnExpandCollapse->setObjectName(prefix + "Expand");
     m_leFindAtom->setObjectName(prefix + "FindAtom");

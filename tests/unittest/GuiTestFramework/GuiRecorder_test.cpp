@@ -726,6 +726,34 @@ TEST_F(GuiRecorderTest, CheckboxAndCtrlClicksOnItemsAreClicks) {
                            "gui_click rtlTree -item u_mem -ctrl"}));
 }
 
+// A press on a tree item's arrow expands or collapses it. After the user
+// scrolls a tree, its next clicked item is scrolled to first.
+TEST_F(GuiRecorderTest, ArrowClicksAndScrollingBeforeAClickAreRecorded) {
+  auto tree = add(new QTreeWidget, "rtlTree");
+  tree->setFixedHeight(120);
+  auto top = new QTreeWidgetItem(tree, {"top"});
+  for (int i = 0; i < 40; ++i) new QTreeWidgetItem(top, {QString("u_%1").arg(i)});
+  window.show();
+  record();
+
+  const QModelIndex topIndex = tree->model()->index(0, 0);
+  QTest::mouseClick(tree->viewport(), Qt::LeftButton, {},
+                    branchIndicatorRect(tree, topIndex).center());
+  ASSERT_TRUE(tree->isExpanded(topIndex));
+  const QPoint middle = tree->viewport()->rect().center();
+  QWheelEvent wheel{QPointF(middle), QPointF(tree->viewport()->mapToGlobal(middle)),
+                    QPoint{}, QPoint{0, -1200}, Qt::NoButton, Qt::NoModifier,
+                    Qt::NoScrollPhase, false};
+  QApplication::sendEvent(tree->viewport(), &wheel);
+  QTreeWidgetItem *shown = tree->itemAt(middle);
+  ASSERT_NE(shown, nullptr);
+  ASSERT_NE(shown->text(0), "u_0");
+  QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, middle);
+  EXPECT_EQ(lines(), join({"gui_click rtlTree -item top -expand",
+                           "gui_scroll_to rtlTree " + shown->text(0),
+                           "gui_select rtlTree " + shown->text(0)}));
+}
+
 // Return is a gui_key where it does more than finish the text: in an item
 // view's in-place editor, and in a field that opts in. A shortcut is a gui_key
 // on its window.

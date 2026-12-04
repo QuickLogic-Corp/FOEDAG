@@ -453,6 +453,49 @@ TEST(GuiTestCommands, RightClickRequestsContextMenu) {
 // of a command that spans several), marks the next one, lists each line's
 // screenshots, and is no test target.
 // gui_select refuses a -column that is not a column number.
+// A tree item is clicked as a user can: its parents expanded with their
+// arrows, and the view scrolled to it, before it is selected.
+TEST(GuiTestCommands, ATreeItemMustBeExpandedAndScrolledToFirst) {
+  QTreeWidget tree;
+  tree.setObjectName("rtlTree");
+  tree.setFixedHeight(120);
+  auto top = new QTreeWidgetItem(&tree, {"top"});
+  for (int i = 0; i < 40; ++i) new QTreeWidgetItem(top, {QString("u_%1").arg(i)});
+  tree.show();
+
+  Tcl_Interp *interp = Tcl_CreateInterp();
+  registerGuiTestCommands(interp);
+  auto run = [&](const char *command) {
+    const int rc = Tcl_Eval(interp, command);
+    return std::make_pair(rc, std::string(Tcl_GetStringResult(interp)));
+  };
+  EXPECT_EQ(run("gui_select rtlTree u_39"),
+            std::make_pair(int(TCL_ERROR),
+                           std::string("gui_select rtlTree: item 'u_39' is inside "
+                                       "collapsed 'top'; expand it first with "
+                                       "gui_click rtlTree -item top -expand")));
+  EXPECT_EQ(run("gui_scroll_to rtlTree u_39").first, TCL_ERROR);
+  EXPECT_FALSE(top->isExpanded()) << "gui_scroll_to expands nothing";
+  ASSERT_EQ(run("gui_click rtlTree -item top -expand").first, TCL_OK)
+      << Tcl_GetStringResult(interp);
+  EXPECT_TRUE(top->isExpanded());
+  EXPECT_EQ(run("gui_click rtlTree -item top -expand").second,
+            "gui_click rtlTree: item 'top' is already expanded");
+  EXPECT_EQ(run("gui_select rtlTree u_39").second,
+            "gui_select rtlTree: item 'u_39' is scrolled out of view; scroll to "
+            "it first with gui_scroll_to rtlTree u_39");
+  ASSERT_EQ(run("gui_scroll_to rtlTree u_39").first, TCL_OK)
+      << Tcl_GetStringResult(interp);
+  ASSERT_EQ(run("gui_select rtlTree u_39").first, TCL_OK)
+      << Tcl_GetStringResult(interp);
+  EXPECT_EQ(tree.currentItem()->text(0), "u_39");
+  ASSERT_EQ(run("gui_scroll_to rtlTree top").first, TCL_OK);
+  ASSERT_EQ(run("gui_click rtlTree -item top -collapse").first, TCL_OK)
+      << Tcl_GetStringResult(interp);
+  EXPECT_FALSE(top->isExpanded());
+  Tcl_DeleteInterp(interp);
+}
+
 TEST(GuiTestCommands, SelectRefusesABadColumn) {
   Tcl_Interp *interp = Tcl_CreateInterp();
   registerGuiTestCommands(interp);
@@ -477,6 +520,10 @@ TEST(GuiTestCommands, FloorplanCommandsRefuseBadArguments) {
        "usage: gui_fp_tile_pos <x> <y> [-rect | -offset {dx dy}]"},
       {"gui_fp_tile_pos a 2", "gui_fp_tile_pos: x and y must be integers"},
       {"gui_key grid NoSuchKey", "gui_key grid: 'NoSuchKey' is not one key"},
+      {"gui_scroll_to tree", "usage: gui_scroll_to <objName> <itemText>"},
+      {"gui_click tree -item top -expand -double",
+       "gui_click tree: -expand and -collapse are for a single left click on an "
+       "-item"},
       {"gui_wheel grid 1 2 x", "gui_wheel grid: x, y and steps must be integers"},
       {"gui_drag grid 1 2 3 4 -button middle",
        "gui_drag grid: -button must be left or right"},

@@ -32,6 +32,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <memory>
 
 class QAbstractButton;
+class QAbstractItemView;
 class QAction;
 class QIODevice;
 class QKeyEvent;
@@ -75,6 +76,9 @@ class GuiRecorder : public QObject {
   // A button is about to be clicked. Recorded before its handlers run, since
   // a handler may delete the button before clicked is emitted.
   void aboutToClick(QAbstractButton *button);
+
+  // gui_scroll_to scrolls `view` to `item`.
+  void scrolledTo(QAbstractItemView *view, const QString &item);
 
   // gui_assert lines for the widget's current value (REQ-026).
   void checkpoint(QWidget *widget);
@@ -140,6 +144,9 @@ class GuiRecorder : public QObject {
   void supersede(const QString &key);
   void onDoubleClick(QObject *watched, const QMouseEvent *event);
   void onRightPress(QObject *watched, const QMouseEvent *event);
+  void onBranchPress(QObject *watched, const QMouseEvent *event);
+  void onUserScroll(QObject *watched);
+  QStringList scrollLines(QAbstractItemView *view, const QString &item);
   void onGridPress(QObject *watched, const QMouseEvent *event);
   void onGridRelease(QObject *watched, const QMouseEvent *event);
   void onWheel(QObject *watched, const QWheelEvent *event);
@@ -175,6 +182,10 @@ class GuiRecorder : public QObject {
   QPoint m_gridPressTile;
   QPoint m_gridPressCentre;  // of m_gridPressTile
   QRect m_gridPressOrigin;   // tile (0, 0), to tell whether the view moved
+  // The item the last gui_scroll_to written before a click was for; a
+  // double-click replaces that click and needs the line again.
+  QPointer<QAbstractItemView> m_scrolledView;
+  QString m_scrolledItem;
   QList<Milestone> m_milestones;
   quint64 m_seq{0};
   quint64 m_writtenSeq{0};

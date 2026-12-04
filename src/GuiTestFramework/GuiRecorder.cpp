@@ -48,10 +48,12 @@ extern "C" {
 #include <QMessageBox>
 #include <QMetaProperty>
 #include <QPlainTextEdit>
+#include <QScrollBar>
 #include <QSet>
 #include <QShortcut>
 #include <QTabBar>
 #include <QTabWidget>
+#include <QTreeView>
 #include <QThread>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -687,14 +689,15 @@ void GuiRecorder::watch(QWidget *widget) {
               const QString click =
                   "gui_click " + tclWord(view->objectName()) + " -item " +
                   tclWord(text);
+              QStringList lines = scrollLines(view, text);
               if (mouse && (index.flags() & Qt::ItemIsUserCheckable) &&
                   checkIndicatorRect(view, index)
                       .contains(mouse->position().toPoint())) {
-                offer(view, {click + " -check"}, false);
+                offer(view, lines << click + " -check", false);
                 return;
               }
               if (mouse && (mouse->modifiers() & Qt::ControlModifier)) {
-                offer(view, {click + " -ctrl"}, false);
+                offer(view, lines << click + " -ctrl", false);
                 return;
               }
               QString line =
@@ -702,7 +705,7 @@ void GuiRecorder::watch(QWidget *widget) {
                   tclWord(text);
               if (index.column() != 0)
                 line += QString(" -column %1").arg(index.column());
-              offer(view, {line}, false, {}, clickKey(view, text));
+              offer(view, lines << line, false, {}, clickKey(view, text));
             });
   } else if (auto bar = qobject_cast<QTabBar *>(widget)) {
     connect(bar, &QTabBar::tabBarClicked, this, [this, bar](int index) {
@@ -772,9 +775,12 @@ void GuiRecorder::onDoubleClick(QObject *watched, const QMouseEvent *event) {
     offer(view, {}, false, unrecordedText(view, text));
     return;
   }
+  QStringList lines = scrollLines(view, text);
+  if (lines.isEmpty() && m_scrolledView == view && m_scrolledItem == text)
+    lines << "gui_scroll_to " + tclWord(view->objectName()) + " " + tclWord(text);
   offer(view,
-        {"gui_click " + tclWord(view->objectName()) + " -item " +
-         tclWord(text) + " -double"},
+        lines << "gui_click " + tclWord(view->objectName()) + " -item " +
+                     tclWord(text) + " -double",
         false);
 }
 
@@ -792,8 +798,60 @@ void GuiRecorder::onRightPress(QObject *watched, const QMouseEvent *event) {
     return;
   }
   offer(view,
-        {"gui_click " + tclWord(view->objectName()) + " -item " +
-         tclWord(text) + " -button right"},
+        scrollLines(view, text)
+            << "gui_click " + tclWord(view->objectName()) + " -item " +
+                   tclWord(text) + " -button right",
+        false);
+}
+
+// A press on a tree item's arrow, which expands or collapses it.
+void GuiRecorder::onBranchPress(QObject *watched, const QMouseEvent *event) {
+  auto tree = qobject_cast<QTreeView *>(watched->parent());
+  if (!tree || tree->viewport() != watched || event->button() != Qt::LeftButton)
+    return;
+  const QPoint pos = event->position().toPoint();
+  const QModelIndex index = tree->indexAt(pos).siblingAtColumn(0);
+  if (!index.isValid() || !tree->model()->hasChildren(index) ||
+      !branchIndicatorRect(tree, index).contains(pos))
+    return;
+  const QString text = index.data().toString();
+  if (tree->objectName().isEmpty()) {
+    offer(tree, {}, false, unrecordedText(tree, text));
+    return;
+  }
+  offer(tree,
+        scrollLines(tree, text)
+            << "gui_click " + tclWord(tree->objectName()) + " -item " +
+                   tclWord(text) +
+                   (tree->isExpanded(index) ? " -collapse" : " -expand"),
+        false);
+}
+
+// The wheel, or a press on a scroll bar, scrolls an item view: its next
+// recorded item is scrolled to first, as the replay does not scroll by itself.
+void GuiRecorder::onUserScroll(QObject *watched) {
+  for (QObject *o = watched; o; o = o->parent())
+    if (auto view = qobject_cast<QAbstractItemView *>(o)) {
+      view->setProperty("guiRecorderScrolled", true);
+      return;
+    }
+}
+
+QStringList GuiRecorder::scrollLines(QAbstractItemView *view, const QString &item) {
+  if (!view->property("guiRecorderScrolled").toBool()) return {};
+  view->setProperty("guiRecorderScrolled", false);
+  m_scrolledView = view;
+  m_scrolledItem = item;
+  return {"gui_scroll_to " + tclWord(view->objectName()) + " " + tclWord(item)};
+}
+
+void GuiRecorder::scrolledTo(QAbstractItemView *view, const QString &item) {
+  view->setProperty("guiRecorderScrolled", false);
+  if (view->objectName().isEmpty()) {
+    offer(view, {}, false, unrecordedText(view, item));
+    return;
+  }
+  offer(view, {"gui_scroll_to " + tclWord(view->objectName()) + " " + tclWord(item)},
         false);
 }
 
@@ -1038,10 +1096,14 @@ bool GuiRecorder::eventFilter(QObject *watched, QEvent *event) {
         onDoubleClick(watched, static_cast<QMouseEvent *>(event));
       if (event->type() == QEvent::MouseButtonPress) {
         onRightPress(watched, static_cast<QMouseEvent *>(event));
+        onBranchPress(watched, static_cast<QMouseEvent *>(event));
         onGridPress(watched, static_cast<QMouseEvent *>(event));
+        if (qobject_cast<QScrollBar *>(watched)) onUserScroll(watched);
       }
-      if (event->type() == QEvent::Wheel)
+      if (event->type() == QEvent::Wheel) {
         onWheel(watched, static_cast<QWheelEvent *>(event));
+        onUserScroll(watched);
+      }
       if (event->type() == QEvent::KeyPress)
         onKey(watched, static_cast<QKeyEvent *>(event));
       if (shortcut) onShortcut(shortcut, event);

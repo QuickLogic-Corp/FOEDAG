@@ -608,17 +608,54 @@ QRect checkIndicatorRect(QAbstractItemView *view, const QModelIndex &index) {
                                        &option, view);
 }
 
+QRect branchIndicatorRect(const QTreeView *view, const QModelIndex &index) {
+  const QRect item = view->visualRect(index.siblingAtColumn(0));
+  return {item.left() - view->indentation(), item.top(), view->indentation(),
+          item.height()};
+}
+
+// Why `index` is hidden inside a collapsed parent, or empty. It names the
+// outermost one, the next to expand.
+static QString inCollapsed(QAbstractItemView *view, const QModelIndex &index,
+                           const QString &command, const QString &name) {
+  QString collapsed;
+  if (auto tree = qobject_cast<QTreeView *>(view))
+    for (QModelIndex p = index.parent(); p.isValid(); p = p.parent())
+      if (!tree->isExpanded(p)) collapsed = p.data().toString();
+  if (collapsed.isEmpty()) return {};
+  return QString("%1 %2: item '%3' is inside collapsed '%4'; expand it first "
+                 "with gui_click %2 -item %4 -expand")
+      .arg(command, name, index.data().toString(), collapsed);
+}
+
+// Why a user could not click `index` now, or empty: a collapsed parent hides
+// it, or it is scrolled out of the view.
+static QString itemNotShown(QAbstractItemView *view, const QModelIndex &index,
+                            const QString &command, const QString &name) {
+  const QString item = index.data().toString();
+  if (QString why = inCollapsed(view, index, command, name); !why.isEmpty())
+    return why;
+  if (!view->viewport()->rect().contains(view->visualRect(index).center()))
+    return QString("%1 %2: item '%3' is scrolled out of view; scroll to it "
+                   "first with gui_scroll_to %2 %3")
+        .arg(command, name, item);
+  return {};
+}
+
 namespace {
 
 int guiClick(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
   Options o;
   QString error;
   if (!parseOptions(argc, argv, {"-button", "-item", "-at"},
-                    {"-double", "-tab", "-check", "-ctrl"}, &o, &error) ||
+                    {"-double", "-tab", "-check", "-ctrl", "-expand",
+                     "-collapse"},
+                    &o, &error) ||
       o.positional.size() != 1)
     return fail(interp,
-                "usage: gui_click <objName> [-item <text> [-check]] [-at {x y}] "
-                "[-button left|right] [-double] [-ctrl] | gui_click <dock> -tab");
+                "usage: gui_click <objName> [-item <text> [-check | -expand | "
+                "-collapse]] [-at {x y}] [-button left|right] [-double] [-ctrl] "
+                "| gui_click <dock> -tab");
   const QString name = o.positional.first();
   if (o.flags.contains("-tab")) {
     if (o.values.size() || o.flags.size() > 1)
@@ -635,6 +672,14 @@ int guiClick(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
                 QString("gui_click %1: -double is for the left button only")
                     .arg(name));
   const bool check = o.flags.contains("-check");
+  const bool expand = o.flags.contains("-expand");
+  const bool collapse = o.flags.contains("-collapse");
+  if ((expand || collapse) &&
+      (!o.values.contains("-item") || o.values.contains("-button") ||
+       o.flags.size() > 1))
+    return fail(interp, QString("gui_click %1: -expand and -collapse are for "
+                                "a single left click on an -item")
+                            .arg(name));
   if (check && (!o.values.contains("-item") || button != "left" ||
                 o.flags.contains("-double")))
     return fail(interp, QString("gui_click %1: -check is for a single left "
@@ -670,9 +715,33 @@ int guiClick(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
     if (!index.isValid())
       return fail(interp, QString("gui_click %1: no item '%2' (items: %3)")
                               .arg(name, item, cells.mid(0, 10).join(", ")));
-    view->scrollTo(index);
+    if (const QString why = itemNotShown(view, index, "gui_click", name);
+        !why.isEmpty())
+      return fail(interp, why);
     target = view->viewport();
     pos = view->visualRect(index).center();
+    if (expand || collapse) {
+      auto tree = qobject_cast<QTreeView *>(view);
+      if (!tree || !view->model()->hasChildren(index.siblingAtColumn(0)))
+        return fail(interp, QString("gui_click %1: item '%2' has nothing to "
+                                    "expand")
+                                .arg(name, item));
+      if (tree->isExpanded(index.siblingAtColumn(0)) == expand)
+        return fail(interp, QString("gui_click %1: item '%2' is already %3")
+                                .arg(name, item,
+                                     expand ? "expanded" : "collapsed"));
+      const GuiTestAction act{w};
+      pos = branchIndicatorRect(tree, index).center();
+      sendMouse(target, QEvent::MouseButtonPress, pos, Qt::LeftButton,
+                Qt::LeftButton);
+      sendMouse(target, QEvent::MouseButtonRelease, pos, Qt::LeftButton,
+                Qt::NoButton);
+      if (tree->isExpanded(index.siblingAtColumn(0)) != expand)
+        return fail(interp, QString("gui_click %1: clicking the arrow of '%2' "
+                                    "did not %3 it")
+                                .arg(name, item, expand ? "expand" : "collapse"));
+      return succeed(interp);
+    }
     if (check) {
       if (!(index.flags() & Qt::ItemIsUserCheckable))
         return fail(interp, QString("gui_click %1: item '%2' has no checkbox")
@@ -872,7 +941,9 @@ int guiSelect(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
       return notFound(items);
     }
     const QModelIndex index = hits.first();
-    view->scrollTo(index);
+    if (const QString why = itemNotShown(view, index, "gui_select", name);
+        !why.isEmpty())
+      return fail(interp, why);
     view->setCurrentIndex(index);
     emit view->clicked(index);
     return succeed(interp);
@@ -1018,6 +1089,38 @@ int guiDrag(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
     sendMouse(target, QEvent::MouseMove, from + (to - from) * i / kSteps,
               Qt::NoButton, button);
   sendMouse(target, QEvent::MouseButtonRelease, to, button, Qt::NoButton);
+  return succeed(interp);
+}
+
+// Scrolls an item view, as a user does with the wheel or the scroll bar,
+// until the item is in view. It expands nothing.
+int guiScrollTo(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
+  if (argc != 3) return fail(interp, "usage: gui_scroll_to <objName> <itemText>");
+  const QString name = QString::fromUtf8(argv[1]);
+  const QString item = QString::fromUtf8(argv[2]);
+  QString error;
+  QWidget *w = findWidgetToAct(name, &error);
+  if (!w) return fail(interp, QString("gui_scroll_to %1: %2").arg(name, error));
+  QAbstractItemView *view = itemViewOf(w);
+  if (!view || !view->model())
+    return fail(interp, QString("gui_scroll_to %1: %2 has no items")
+                            .arg(name, w->metaObject()->className()));
+  QStringList cells;
+  QModelIndex index;
+  collectCells(view->model(), view->rootIndex(),
+               qobject_cast<QTreeView *>(view), &cells, &index, item);
+  if (!index.isValid())
+    return fail(interp, QString("gui_scroll_to %1: no item '%2' (items: %3)")
+                            .arg(name, item, cells.mid(0, 10).join(", ")));
+  if (const QString why = inCollapsed(view, index, "gui_scroll_to", name);
+      !why.isEmpty())
+    return fail(interp, why);
+  const GuiTestAction act{w};
+  if (GuiRecorder::isActive()) GuiRecorder::instance()->scrolledTo(view, item);
+  view->scrollTo(index);
+  if (const QString why = itemNotShown(view, index, "gui_scroll_to", name);
+      !why.isEmpty())
+    return fail(interp, why);
   return succeed(interp);
 }
 
@@ -1568,7 +1671,7 @@ void registerGuiTestCommands(Tcl_Interp *interp) {
                                      "gui_select", "gui_trigger_action",
                                      "gui_drag",   "gui_dialog",
                                      "gui_menu",   "gui_wheel",
-                                     "gui_key"};
+                                     "gui_key",    "gui_scroll_to"};
   const std::pair<const char *, Tcl_CmdProc *> commands[] = {
       {"gui_find", guiFind},
       {"gui_click", guiClick},
@@ -1578,6 +1681,7 @@ void registerGuiTestCommands(Tcl_Interp *interp) {
       {"gui_get", guiGet},
       {"gui_drag", guiDrag},
       {"gui_wheel", guiWheel},
+      {"gui_scroll_to", guiScrollTo},
       {"gui_key", guiKey},
       {"gui_fp_tile_pos", guiFpTilePos},
       {"gui_wait_for", guiWaitFor},
