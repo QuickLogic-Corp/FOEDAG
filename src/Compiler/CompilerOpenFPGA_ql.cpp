@@ -5128,6 +5128,16 @@ bool CompilerOpenFPGA_ql::Packing() {
     return false;
   }
 
+  // A device whose config.json names a clock-region file that is not installed cannot
+  // be placed (see Placement()). Fail here already, so that the error is not hidden
+  // behind a packing failure of its own.
+  std::string regionError;
+  QLDeviceManager::getInstance()->deviceClockRegionFile(QLDeviceTarget(), &regionError);
+  if (!regionError.empty()) {
+    ErrorMessage("Clock-aware placement: " + regionError);
+    return false;
+  }
+
   if( QLSettingsManager::getStringValue("general", "options", "analytical_place") == "checked") {
     m_state = State::Packed;
     Message("Design " + ProjManager()->projectName() + " packing is skipped as we are in Analytical Place flow!");
