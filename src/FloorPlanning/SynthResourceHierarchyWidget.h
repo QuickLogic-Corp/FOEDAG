@@ -135,6 +135,7 @@ public:
     void onPartitionsChanged(const std::map<int, PartitionPtr>& partitions);
     void selectPartition(const PartitionPtr&);
     void unselectPartition();
+    void updateViewLabel() const;
 
  signals:
      void partitionElementsChanged(PartitionPtr);
@@ -227,8 +228,6 @@ private:
 
     bool isShowOnlyCheckedItems() const { return m_flags & Flag::ShowOnlyCheckedItems; }
     bool isPartitionsColumnHidden() const { return m_flags & Flag::HidePartitionsColumn; }
-
-    void updateViewLabel() const;
 };
 
 }  // namespace fp

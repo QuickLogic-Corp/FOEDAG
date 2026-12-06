@@ -115,6 +115,8 @@ FloorPlanningWidget::FloorPlanningWidget(const QString& projectName, QWidget* pa
             m_partitionsListWidget, &PartitionsListWidget::onPartitionSelectedOutside);
     connect(m_partitionsListWidget, &PartitionsListWidget::partitionRenamed,
             m_deviceWidget, &DeviceGridWidget::onPartitionRenamed);
+    connect(m_partitionsListWidget, &PartitionsListWidget::partitionRenamed,
+            m_partitionResourcesWidget, &SynthResourceHierarchyWidget::updateViewLabel);
     connect(m_partitionsListWidget, &PartitionsListWidget::notify,
             this, &FloorPlanningWidget::onNotify);
     connect(m_deviceWidget, &DeviceGridWidget::unselectPartitionRequested,
