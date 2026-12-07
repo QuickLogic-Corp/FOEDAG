@@ -10217,12 +10217,22 @@ bool CompilerOpenFPGA_ql::buildFloorplan(FloorplanJob& job) {
     const QLDeviceTarget current_device = device_manager->getCurrentDeviceTarget();
     const QLDeviceLayoutSettings layout_settings =
         device_manager->deviceLayoutSettings(current_device);
-    const bool deferred =
-        QLDeviceLayoutInfo::layoutIsResolvedDuringPacking(layout_settings, current_device);
-    if (deferred) {
+    if (QLDeviceLayoutInfo::layoutIsResolvedDuringPacking(layout_settings, current_device)) {
+      // A green Packing task has run add_layout.py, which must have reported the size.
+      // Skipping now would drop the QDC with exit 0 (aurora2#3063).
+      Task* packing_task = GetTaskManager() ? GetTaskManager()->task(PACKING) : nullptr;
+      if (!s_describeOnly && packing_task && packing_task->status() == TaskStatus::Success) {
+        ErrorMessage("Packing generated the device, but its fabric size is unknown: " +
+                     deviceLayoutFile.string() + " was not written, because " +
+                     (std::filesystem::path(ProjManager()->projectPath()) / "auto_device.log")
+                         .string() +
+                     " has no 'Calculated layout' line. Cannot generate " +
+                     output_path.string() + ". IO Floor Plan Generation Failed!");
+        return false;
+      }
       // This path is also reached from FinishSynthesisScript() and
       // onQdcFileSaved()/onPcfFileSaved() - all of which run before Packing()
-      // has ever resolved an AUTO/RESOURCES device's geometry. Failing here
+      // has ever resolved the geometry of a device it sizes. Failing here
       // would make Packing() itself unreachable whenever a QDC/PCF file is
       // already present: Synthesis calls this on every run, this would always
       // fail for a device that has never been packed, and "run Packing first"
@@ -10231,9 +10241,9 @@ bool CompilerOpenFPGA_ql::buildFloorplan(FloorplanJob& job) {
       // written (see the pcf 'no set_clock' case above), and floorplanning
       // constraints simply regenerate once Packing has resolved the geometry.
       if (!s_describeOnly) {
-        WarningMessage("This device uses AUTO/RESOURCES layout sizing, so its fabric "
-                       "geometry is only known after Packing succeeds. Skipping IO "
-                       "Floor Plan Generation until then.");
+        WarningMessage("This device's fabric is sized during Packing, so its geometry is "
+                       "only known after Packing succeeds. Skipping IO Floor Plan "
+                       "Generation until then.");
       }
       job.deferred = true;
       return true;
