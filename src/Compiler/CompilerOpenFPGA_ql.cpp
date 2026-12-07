@@ -12767,6 +12767,28 @@ long double CompilerOpenFPGA_ql::PowerEstimator_Leakage() {
 }
 #endif // LEGACY_POWER_CALCULATOR
 
+// An empty BRAM_TYPE in the device config means the device has no BRAM.
+static bool currentDeviceHasNoBram() {
+  json device_config_json;
+  QLDeviceTarget current_device_target = QLDeviceManager::getInstance()->getCurrentDeviceTarget();
+  if (!QLDeviceManager::getInstance()->loadDeviceConfigJSON(current_device_target, device_config_json)) {
+    return false;
+  }
+  return device_config_json.contains("BRAM_TYPE") &&
+         device_config_json["BRAM_TYPE"].is_string() &&
+         device_config_json["BRAM_TYPE"].get<std::string>().empty();
+}
+
+// Synplify maps any ROM with 7 or more address bits to BRAM, and -bram_threshold
+// does not apply to ROMs. This constraint file turns that off.
+static std::string writeNoBramConstraintFile(const std::filesystem::path& project_path,
+                                             const std::string& project_name) {
+  std::filesystem::path constraint_path = project_path / (project_name + "_no_bram.fdc");
+  std::ofstream constraint_file(constraint_path);
+  constraint_file << "define_global_attribute {syn_romstyle} {logic}\n";
+  return "add_file -fpga_constraint " + FileUtils::AdjustPath(constraint_path.string());
+}
+
 std::unordered_map<int, CommandWrapperPtr> CompilerOpenFPGA_ql::getSynthesisCommands()
 {
   std::unordered_map<int, CommandWrapperPtr> commands;
@@ -12860,6 +12882,8 @@ std::unordered_map<int, CommandWrapperPtr> CompilerOpenFPGA_ql::getSynthesisComm
       QLDeviceTarget current_device_target = QLDeviceManager::getInstance()->getCurrentDeviceTarget();
 
       std::string bram_type;
+      std::string bram_threshold = "65";
+      std::string rom_style_option;
 
       json device_target_config_json;
       if(QLDeviceManager::getInstance()->loadDeviceConfigJSON(current_device_target, device_target_config_json)) {
@@ -12871,9 +12895,17 @@ std::unordered_map<int, CommandWrapperPtr> CompilerOpenFPGA_ql::getSynthesisComm
       else if (bram_type == "SDP" || bram_type == "SDP_ECC"){
         synplifyScript->apply("${SDP_BRAM_VALUE}", "1");
       }
-      else{
-        ErrorMessage("BRAM_TYPE specified is not TDP, TDP_ECC, SDP, or SDP_ECC.");
+      else if (currentDeviceHasNoBram()) {
+        synplifyScript->apply("${SDP_BRAM_VALUE}", "0");
+        bram_threshold = "2147483647";
+        rom_style_option = writeNoBramConstraintFile(ProjManager()->projectPath(),
+                                                     ProjManager()->projectName());
       }
+      else{
+        ErrorMessage("BRAM_TYPE specified is not TDP, TDP_ECC, SDP, SDP_ECC, or empty (no BRAM).");
+      }
+      synplifyScript->apply("${BRAM_THRESHOLD}", bram_threshold);
+      synplifyScript->apply("${ROM_STYLE_FDC_OPTION}", rom_style_option);
 
       synplifyScript->apply("${DSP4_VALUE}", deviceHasDspV4(device_target_config_json) ? "1" : "0");
       designFiles += filesScript + "\n";
@@ -13563,7 +13595,8 @@ std::unordered_map<int, CommandWrapperPtr> CompilerOpenFPGA_ql::getSynthesisComm
     yosys_options += " -no_pcin17";
   }
 
-  if( QLSettingsManager::getStringValue("yosys", "general", "no_bram") == "checked" ) {
+  if( QLSettingsManager::getStringValue("yosys", "general", "no_bram") == "checked" ||
+      currentDeviceHasNoBram() ) {
 
     yosys_options += " -no_bram";
   }
