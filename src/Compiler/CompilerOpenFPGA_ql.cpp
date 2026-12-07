@@ -5049,6 +5049,14 @@ CompilerOpenFPGA_ql::MaxChainLengthDecision CompilerOpenFPGA_ql::decideMaxChainL
 }
 
 
+bool CompilerOpenFPGA_ql::isVerificLibraryFile(const std::string& filename) {
+  static const std::regex simulation_or_macro_file(".*(_sim|_macros)\\.v", std::regex::icase);
+  static const std::regex dsp4_cell_file("QL_DSP4\\.v", std::regex::icase);
+  return std::regex_match(filename, simulation_or_macro_file) ||
+         std::regex_match(filename, dsp4_cell_file);
+}
+
+
 bool CompilerOpenFPGA_ql::Packing() {
 #ifndef DISABLE_COMPILER_TEMP_FILES_GUARD_WORKAROUND
   auto tmpFilesGuard = sg::make_scope_guard([this] {
@@ -13133,10 +13141,7 @@ std::unordered_map<int, CommandWrapperPtr> CompilerOpenFPGA_ql::getSynthesisComm
 
       for (std::filesystem::path yosys_module_path : yosys_modules_pathlist) {
 
-        std::string sim_verilog_pattern = ".*(_sim|_macros)\\.v";
-
-        if (std::regex_match(yosys_module_path.filename().string(),
-                            std::regex(sim_verilog_pattern, std::regex::icase))) {
+        if (isVerificLibraryFile(yosys_module_path.filename().string())) {
 
             fileList += std::string("verific -vlog2k -lib ") + 
                         yosys_module_path.string() +
