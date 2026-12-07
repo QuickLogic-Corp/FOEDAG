@@ -146,6 +146,8 @@ QString dialogAnswer(QAbstractButton *button) {
         ++peers;
   if (peers == 1)
     return group == accept ? "gui_dialog accept" : "gui_dialog reject";
+  if (const QString name = standardButtonName(button); !name.isEmpty())
+    return "gui_dialog button " + name;
   if (plain(button->text()).isEmpty()) return {};
   return "gui_dialog button " + tclWord(plain(button->text()));
 }

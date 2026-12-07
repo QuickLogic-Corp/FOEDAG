@@ -37,6 +37,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -455,6 +456,22 @@ TEST(GuiTestCommands, RightClickRequestsContextMenu) {
 // gui_select refuses a -column that is not a column number.
 // A tree item is clicked as a user can: its parents expanded with their
 // arrows, and the view scrolled to it, before it is selected.
+// A desktop may relabel a standard button, as GNOME does Discard.
+TEST(GuiTestCommands, AStandardDialogButtonIsFoundByItsQtName) {
+  QMessageBox box{QMessageBox::Warning, "Warning", "Discard the changes?",
+                  QMessageBox::Discard | QMessageBox::Cancel};
+  box.button(QMessageBox::Discard)->setText("Close without Saving");
+  box.setModal(true);
+  box.show();
+
+  Tcl_Interp *interp = Tcl_CreateInterp();
+  registerGuiTestCommands(interp);
+  ASSERT_EQ(Tcl_Eval(interp, "gui_dialog button Discard"), TCL_OK)
+      << Tcl_GetStringResult(interp);
+  EXPECT_EQ(box.clickedButton(), box.button(QMessageBox::Discard));
+  Tcl_DeleteInterp(interp);
+}
+
 TEST(GuiTestCommands, ATreeItemMustBeExpandedAndScrolledToFirst) {
   QTreeWidget tree;
   tree.setObjectName("rtlTree");

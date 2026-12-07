@@ -22,6 +22,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <QString>
 
+class QAbstractButton;
 class QAbstractItemView;
 class QDockWidget;
 class QModelIndex;
@@ -42,6 +43,10 @@ QString guiDisplayedText(QObject *object, bool *ok);
 
 // Where a click toggles the checkbox of `index`, in `view`'s viewport.
 QRect checkIndicatorRect(QAbstractItemView *view, const QModelIndex &index);
+
+// The Qt name of a standard dialog button, such as Discard, whatever the
+// platform labels it; empty for any other button.
+QString standardButtonName(QAbstractButton *button);
 
 // Where a click expands or collapses `index`, in `view`'s viewport.
 QRect branchIndicatorRect(const QTreeView *view, const QModelIndex &index);

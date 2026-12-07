@@ -50,6 +50,7 @@ extern "C" {
 #include <QMainWindow>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMetaEnum>
 #include <QMetaProperty>
 #include <QMouseEvent>
 #include <QPlainTextEdit>
@@ -476,8 +477,13 @@ QString displayedText(QObject *o, bool *ok) {
   return {};
 }
 
+// A standard button by its Qt name first: the label of one, such as Discard,
+// depends on the desktop.
 QAbstractButton *dialogButton(QWidget *dialog, const QString &text) {
-  for (QAbstractButton *b : dialog->findChildren<QAbstractButton *>())
+  const auto buttons = dialog->findChildren<QAbstractButton *>();
+  for (QAbstractButton *b : buttons)
+    if (b->isVisible() && standardButtonName(b) == text) return b;
+  for (QAbstractButton *b : buttons)
     if (b->isVisible() && plain(b->text()) == text) return b;
   return nullptr;
 }
@@ -597,6 +603,15 @@ int clickDockTab(Tcl_Interp *interp, const QString &name) {
 }
 
 }  // namespace
+
+QString standardButtonName(QAbstractButton *button) {
+  auto box = qobject_cast<QDialogButtonBox *>(button->parentWidget());
+  const QDialogButtonBox::StandardButton which =
+      box ? box->standardButton(button) : QDialogButtonBox::NoButton;
+  if (which == QDialogButtonBox::NoButton) return {};
+  return QMetaEnum::fromType<QDialogButtonBox::StandardButtons>().valueToKey(
+      which);
+}
 
 QRect checkIndicatorRect(QAbstractItemView *view, const QModelIndex &index) {
   QStyleOptionViewItem option;

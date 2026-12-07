@@ -431,6 +431,21 @@ TEST_F(GuiRecorderTest, AmbiguousDialogButtonsUseTheirText) {
                            "gui_dialog button Cancel", "gui_dialog accept"}));
 }
 
+// A standard button is recorded by its Qt name, which replays on any desktop.
+TEST_F(GuiRecorderTest, ARelabelledStandardButtonIsRecordedByItsQtName) {
+  window.show();
+  record();
+
+  QMessageBox box{QMessageBox::Warning, "Warning", "Discard the changes?",
+                  QMessageBox::Discard | QMessageBox::Save | QMessageBox::Cancel,
+                  &window};
+  box.button(QMessageBox::Discard)->setText("Close without Saving");
+  box.setModal(true);
+  box.show();
+  QTest::mouseClick(box.button(QMessageBox::Discard), Qt::LeftButton);
+  EXPECT_EQ(lines(), join({"gui_dialog button Discard"}));
+}
+
 // Typing in the text editor is one gui_set_text with the final text; loading
 // the file is not recorded.
 TEST_F(GuiRecorderTest, EditorTypingIsOneSetText) {
