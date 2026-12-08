@@ -83,11 +83,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "Compiler/QLSettingsManager.h"
 #include <QFileSystemWatcher>
 
-#include "FloorPlanning/AtomSets.h"
-#include "FloorPlanning/FloorPlanningWidget.h"
-#include "FloorPlanning/FloorplanningPaths.h"
-#include "FloorPlanning/RtlInstanceModel.h"
-#include "FloorPlanning/Partition.h"
+#include "FloorPlanning/v2/AtomSets.h"
+#include "FloorPlanning/v2/FloorPlanningWidget.h"
+#include "FloorPlanning/v2/FloorplanningPaths.h"
+#include "FloorPlanning/v2/RtlInstanceModel.h"
+#include "FloorPlanning/v2/Partition.h"
 #include "nlohmann_json/json.hpp"
 
 using namespace FOEDAG;
@@ -317,7 +317,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
       // that deferred delete is only serviced from an atexit handler, by which point Qt's
       // GUI state is half torn down and destroying a widget segfaults. Nothing here is
       // running inside the panel's own code, so deleting it outright is safe.
-      fp::FloorPlanningWidget* floorPlanningWidget = m_floorPlanningWidget;
+      fp_v2::FloorPlanningWidget* floorPlanningWidget = m_floorPlanningWidget;
       m_floorPlanningWidget = nullptr;
       delete floorPlanningWidget;
     }
@@ -2417,11 +2417,11 @@ bool MainWindow::loadFloorPlanningData(QString& error)
   // instance owns and their cell types. Required: without it the tree and every resource
   // figure would be empty, so the panel refuses to open instead. Read the same way as the
   // batch checker reads it (REQ-004). Set before loadNetList()/build() below, which use it.
-  fp::OwnerTable table;
+  fp_v2::OwnerTable table;
   {
     std::string tableError;
-    if (!fp::loadOwnerTable(
-            fp::floorplanningArtifactOrBare(compiler->ProjManager()->projectPath(),
+    if (!fp_v2::loadOwnerTable(
+            fp_v2::floorplanningArtifactOrBare(compiler->ProjManager()->projectPath(),
                                             compiler->ProjManager()->projectName(),
                                             "atomsets.json"),
             table, tableError)) {
@@ -2429,21 +2429,21 @@ bool MainWindow::loadFloorPlanningData(QString& error)
       return false;
     }
   }
-  fp::RtlInstanceModel rtlModel;
+  fp_v2::RtlInstanceModel rtlModel;
   rtlModel.load(table);
 
   // [aurora2#1725 stage P4] Merge the verdicts, written by RunValidateInstances() after
   // synthesis. Optional: without them every instance stays "unknown". A malformed file is
   // reported but does not stop the user floorplanning.
   std::filesystem::path validationJsonPath =
-      fp::floorplanningArtifact(compiler->ProjManager()->projectPath(),
+      fp_v2::floorplanningArtifact(compiler->ProjManager()->projectPath(),
                                 compiler->ProjManager()->projectName(), "validation.json");
   if (!rtlModel.mergeVerdicts(validationJsonPath) &&
       std::filesystem::exists(validationJsonPath)) {
     compiler->Message("Floor Planning: " + rtlModel.error());
   }
 
-  m_floorPlanningWidget->setAtomsPerTile(fp::FloorplanContext::kDefaultAtomsPerTile);
+  m_floorPlanningWidget->setAtomsPerTile(fp_v2::FloorplanContext::kDefaultAtomsPerTile);
   m_floorPlanningWidget->context().netlistSha256 = table.netlistSha256;
   m_floorPlanningWidget->context().top = table.top;
   m_floorPlanningWidget->context().mergedAtomOwners = table.mergedAtomOwners;
@@ -2461,10 +2461,10 @@ bool MainWindow::loadFloorPlanningData(QString& error)
   //
   // Cleared up front rather than only on success, so a missing or unreadable
   // design_resources.json does not keep the figures loaded earlier into this panel.
-  m_floorPlanningWidget->setDesignResources(fp::DesignResources{});
+  m_floorPlanningWidget->setDesignResources(fp_v2::DesignResources{});
 
   std::filesystem::path designResourcesPath =
-      fp::floorplanningArtifact(compiler->ProjManager()->projectPath(),
+      fp_v2::floorplanningArtifact(compiler->ProjManager()->projectPath(),
                                 compiler->ProjManager()->projectName(), "design_resources.json");
   if (FileUtils::FileExists(designResourcesPath)) {
     std::ifstream designResourcesStream(designResourcesPath);
@@ -2477,7 +2477,7 @@ bool MainWindow::loadFloorPlanningData(QString& error)
     }
     if (parsedOk && designResourcesDoc.contains("tier") &&
         designResourcesDoc["tier"].is_number_integer()) {
-      fp::DesignResources resources;
+      fp_v2::DesignResources resources;
       resources.tier = designResourcesDoc["tier"].get<int>();
       if (designResourcesDoc.contains("tier_name") &&
           designResourcesDoc["tier_name"].is_string()) {
@@ -2491,7 +2491,7 @@ bool MainWindow::loadFloorPlanningData(QString& error)
           if (!entry.is_object()) continue;
           // Read what the tier actually provides and leave the rest at 0: only tier 2
           // has clb_actual.
-          fp::DesignResourceEntry resourceEntry;
+          fp_v2::DesignResourceEntry resourceEntry;
           auto readInt = [&entry](const char* key, int& target) {
             if (entry.contains(key) && entry[key].is_number_integer()) {
               target = entry[key].get<int>();
@@ -2517,10 +2517,10 @@ bool MainWindow::loadFloorPlanningData(QString& error)
 
   // [aurora2#1725 stage P4] Hand the verdicts to the trees before loadNetList(), which is
   // what builds them: build() grades each row as it goes.
-  std::map<std::string, fp::InstanceVerdict> verdicts;
-  for (const fp::RtlInstance& instance : rtlModel.instances()) {
+  std::map<std::string, fp_v2::InstanceVerdict> verdicts;
+  for (const fp_v2::RtlInstance& instance : rtlModel.instances()) {
     verdicts[instance.path] =
-        fp::InstanceVerdict{instance.status, instance.statusReason, instance.notes};
+        fp_v2::InstanceVerdict{instance.status, instance.statusReason, instance.notes};
   }
   m_floorPlanningWidget->setInstanceVerdicts(std::move(verdicts));
 
@@ -2528,15 +2528,15 @@ bool MainWindow::loadFloorPlanningData(QString& error)
   // constraint-compliance stage, so it appears after place and is refreshed by the same
   // reload path as everything else here; absent before then, which leaves every row without
   // a status icon rather than with a wrong one.
-  m_floorPlanningWidget->setPlacementVerdicts(fp::loadPlacementVerdicts(
-      fp::floorplanningArtifact(compiler->ProjManager()->projectPath(),
+  m_floorPlanningWidget->setPlacementVerdicts(fp_v2::loadPlacementVerdicts(
+      fp_v2::floorplanningArtifact(compiler->ProjManager()->projectPath(),
                                 compiler->ProjManager()->projectName(), "placement.json")));
 
   // [aurora2#1725] Every instance of the tree, deleted ones included: they are shown greyed
   // out and unselectable rather than dropped, because an instance that silently vanishes
   // from the tree is indistinguishable from a mistyped hierarchy path.
-  fp::NaturalStringSet paths;
-  for (const fp::RtlInstance& instance : rtlModel.instances()) {
+  fp_v2::NaturalStringSet paths;
+  for (const fp_v2::RtlInstance& instance : rtlModel.instances()) {
     paths.insert(instance.path);
   }
   // [aurora2#1725 stage P1] Root the tree at the top module. Before loadNetList(), which is
@@ -2568,11 +2568,11 @@ void MainWindow::refreshFloorPlanningData()
   // Only ask when there is genuinely newer data to load: a re-synthesised netlist, or
   // better resource figures for the same one (tier 1 after a synthesis, tier 2 after a
   // placement). Another compile that produced nothing newer is not worth interrupting for.
-  const fp::FloorplanContext& loaded = m_floorPlanningWidget->context();
+  const fp_v2::FloorplanContext& loaded = m_floorPlanningWidget->context();
   int diskTier = 0;
   {
     std::filesystem::path path =
-        fp::floorplanningArtifact(compiler->ProjManager()->projectPath(),
+        fp_v2::floorplanningArtifact(compiler->ProjManager()->projectPath(),
                                 compiler->ProjManager()->projectName(), "design_resources.json");
     if (FileUtils::FileExists(path)) {
       std::ifstream stream(path);
@@ -2587,11 +2587,11 @@ void MainWindow::refreshFloorPlanningData()
       }
     }
   }
-  const std::string diskSha256 = fp::readNetlistSha256(
-      fp::floorplanningArtifactOrBare(compiler->ProjManager()->projectPath(),
+  const std::string diskSha256 = fp_v2::readNetlistSha256(
+      fp_v2::floorplanningArtifactOrBare(compiler->ProjManager()->projectPath(),
                                       compiler->ProjManager()->projectName(), "atomsets.json"));
   const bool netlistChanged = (diskSha256 != loaded.netlistSha256);
-  if (!fp::floorplanReloadNeeded(loaded.designResources.tier, loaded.netlistSha256, diskTier,
+  if (!fp_v2::floorplanReloadNeeded(loaded.designResources.tier, loaded.netlistSha256, diskTier,
                                  diskSha256)) {
     return;
   }
@@ -2789,7 +2789,7 @@ void MainWindow::floorPlanningActionTriggered()
     }
 
     // device descriptor
-    fp::DeviceGridDescriptorPtr descriptor = std::make_shared<fp::DeviceGridDescriptor>(deviceLayoutFile);
+    fp_v2::DeviceGridDescriptorPtr descriptor = std::make_shared<fp_v2::DeviceGridDescriptor>(deviceLayoutFile);
 
     if (descriptor->hasError()) {
       QMessageBox::critical(this, "Floor Planning cannot be started.", descriptor->error());
@@ -2806,13 +2806,13 @@ void MainWindow::floorPlanningActionTriggered()
     // create new floorplanning widget
     // Owned by the main window, but still a window of its own.
     m_floorPlanningWidget =
-        new fp::FloorPlanningWidget(compiler->ProjManager()->getProjectName(), this);
+        new fp_v2::FloorPlanningWidget(compiler->ProjManager()->getProjectName(), this);
     m_floorPlanningWidget->setWindowFlag(Qt::Window);
 
-    connect(m_floorPlanningWidget, &fp::FloorPlanningWidget::closed, this, [cleanFloorPlanningUI]{
+    connect(m_floorPlanningWidget, &fp_v2::FloorPlanningWidget::closed, this, [cleanFloorPlanningUI]{
       cleanFloorPlanningUI();
     });
-    connect(m_floorPlanningWidget, &fp::FloorPlanningWidget::qdcFileSaved, this, [this, compiler](){
+    connect(m_floorPlanningWidget, &fp_v2::FloorPlanningWidget::qdcFileSaved, this, [this, compiler](){
       compiler->onQdcFileSaved();
       watchQdcFile();
       updateSourceTree();
@@ -2820,13 +2820,13 @@ void MainWindow::floorPlanningActionTriggered()
 
     // [aurora2#1725] What the panel finds goes to the compiler log, alongside the rest of the
     // flow's output, rather than to the terminal where a GUI user never sees it.
-    connect(m_floorPlanningWidget, &fp::FloorPlanningWidget::logMessage, this,
+    connect(m_floorPlanningWidget, &fp_v2::FloorPlanningWidget::logMessage, this,
             [compiler](const QString& message){
       compiler->Message(message.toStdString());
     });
     // [aurora2#2377] Same destination, warning severity: for findings the user should
     // notice rather than merely have on record.
-    connect(m_floorPlanningWidget, &fp::FloorPlanningWidget::warningMessage, this,
+    connect(m_floorPlanningWidget, &fp_v2::FloorPlanningWidget::warningMessage, this,
             [compiler](const QString& message){
       compiler->WarningMessage(message.toStdString());
     });

@@ -90,10 +90,10 @@
 #include "QLDeviceLayoutInfo.h"
 #include "QLSettingsManager.h"
 #include "QLMetricsManager.h"
-#include "FloorPlanning/QdcSerializer.h"
-#include "FloorPlanning/FloorplanChecker.h"
-#include "FloorPlanning/PackOverflow.h"
-#include "FloorPlanning/FloorplanningPaths.h"
+#include "FloorPlanning/v2/QdcSerializer.h"
+#include "FloorPlanning/v2/FloorplanChecker.h"
+#include "FloorPlanning/v2/PackOverflow.h"
+#include "FloorPlanning/v2/FloorplanningPaths.h"
 
 extern const char* foedag_version_number;
 extern const char* foedag_build_date;
@@ -2737,16 +2737,16 @@ bool CompilerOpenFPGA_ql::Analyze() {
 }
 
 std::string CompilerOpenFPGA_ql::FloorplanningPrefix() {
-  return fp::floorplanningPrefix(ProjManager()->projectName());
+  return fp_v2::floorplanningPrefix(ProjManager()->projectName());
 }
 
 std::filesystem::path CompilerOpenFPGA_ql::FloorplanningArtifact(const std::string& suffix) {
-  return fp::floorplanningArtifact(std::filesystem::path{ProjManager()->projectPath()},
+  return fp_v2::floorplanningArtifact(std::filesystem::path{ProjManager()->projectPath()},
                                    ProjManager()->projectName(), suffix);
 }
 
 std::filesystem::path CompilerOpenFPGA_ql::FloorplanningAtomsets() {
-  return fp::floorplanningArtifactOrBare(std::filesystem::path{ProjManager()->projectPath()},
+  return fp_v2::floorplanningArtifactOrBare(std::filesystem::path{ProjManager()->projectPath()},
                                          ProjManager()->projectName(), "atomsets.json");
 }
 
@@ -2965,7 +2965,7 @@ void CompilerOpenFPGA_ql::WarnSynthesisFlowChanged() {
 bool CompilerOpenFPGA_ql::QdcHasSetRegion() {
   const std::filesystem::path qdc = QLSettingsManager::getInstance()->getQDCFilePath();
   if (qdc.empty() || !FileUtils::FileExists(qdc)) return false;
-  for (std::string line : fp::QdcSerializer::readCommands(qdc)) {
+  for (std::string line : fp_v2::QdcSerializer::readCommands(qdc)) {
     line = StringUtils::trim(line);
     if (StringUtils::startsWith(line, "set_region ")) return true;
   }
@@ -4978,13 +4978,13 @@ void CompilerOpenFPGA_ql::reportPackOverflows() {
   const fs::path log = dir / "vpr_stdout.log";
   const fs::path constraints = dir / (ProjManager()->projectName() + "_constraints.xml");
   if (!fs::exists(log) || !fs::exists(constraints)) return;
-  const std::vector<fp::PackOverflow> overflows =
-      fp::findPackOverflows(readWholeFile(log), readWholeFile(constraints));
-  for (const fp::PackOverflow& overflow : overflows) {
-    ErrorMessage("Floor plan: " + fp::packOverflowMessage(overflow));
+  const std::vector<fp_v2::PackOverflow> overflows =
+      fp_v2::findPackOverflows(readWholeFile(log), readWholeFile(constraints));
+  for (const fp_v2::PackOverflow& overflow : overflows) {
+    ErrorMessage("Floor plan: " + fp_v2::packOverflowMessage(overflow));
   }
   if (!overflows.empty()) {
-    Message(fp::packOverflowNote());
+    Message(fp_v2::packOverflowNote());
   }
 }
 
@@ -4996,15 +4996,15 @@ void CompilerOpenFPGA_ql::reportUnplacedBlocks() {
   const fs::path net = dir / (ProjManager()->projectName() + "_post_synth.net");
   const fs::path constraints = dir / (ProjManager()->projectName() + "_constraints.xml");
   if (!fs::exists(log) || !fs::exists(net) || !fs::exists(constraints)) return;
-  const std::vector<fp::UnplacedBlock> blocks = fp::findUnplacedBlocks(
+  const std::vector<fp_v2::UnplacedBlock> blocks = fp_v2::findUnplacedBlocks(
       readWholeFile(log), readWholeFile(net), readWholeFile(constraints));
   bool constrained = false;
-  for (const fp::UnplacedBlock& block : blocks) {
-    ErrorMessage("Floor plan: " + fp::unplacedBlockMessage(block));
+  for (const fp_v2::UnplacedBlock& block : blocks) {
+    ErrorMessage("Floor plan: " + fp_v2::unplacedBlockMessage(block));
     constrained = constrained || !block.partitions.empty();
   }
   if (constrained) {
-    Message(fp::packOverflowNote());
+    Message(fp_v2::packOverflowNote());
   }
 }
 
@@ -10091,7 +10091,7 @@ bool CompilerOpenFPGA_ql::buildFloorplan(FloorplanJob& job) {
     };
     std::vector<RegionGroup> regionGroups;
 
-    std::vector<std::string> lines = fp::QdcSerializer::readCommands(floor_planning_constraint_filepath);
+    std::vector<std::string> lines = fp_v2::QdcSerializer::readCommands(floor_planning_constraint_filepath);
     for (std::string line: lines) {
       // [aurora2#1725] readCommands() returns comments as well as commands, so that saving
       // the .qdc cannot destroy them. They are not commands.
@@ -10126,7 +10126,7 @@ bool CompilerOpenFPGA_ql::buildFloorplan(FloorplanJob& job) {
         // [aurora2#1725] Read by the parser the panel and the batch checker use. Names go
         // through as written: generate_floorplanning.py resolves them against the owner
         // table, and refuses one that names nothing.
-        const std::optional<fp::SetRegionCommand> command = fp::QdcSerializer::parseSetRegion(line);
+        const std::optional<fp_v2::SetRegionCommand> command = fp_v2::QdcSerializer::parseSetRegion(line);
         if (!command) {
           ErrorMessage("Invalid set_region command: '" + line + "'. Expected set_region "
                        "<instances> <regions> [<partition name>].");
@@ -10191,9 +10191,9 @@ bool CompilerOpenFPGA_ql::buildFloorplan(FloorplanJob& job) {
   // failing at the point it is read names the offending partition far more usefully than
   // whatever the packer does with it later. Warnings are advisory and let it proceed.
   if (!s_describeOnly && fs::exists(floor_planning_constraint_filepath)) {
-    fp::DeviceGrid::Issues issues;
+    fp_v2::DeviceGrid::Issues issues;
     std::string checkError;
-    const bool checked = fp::FloorplanChecker::check(
+    const bool checked = fp_v2::FloorplanChecker::check(
         std::filesystem::path(ProjManager()->projectPath()),
         ProjManager()->projectName(),
         ProjManager()->DesignTopModule(),

@@ -37,7 +37,7 @@ class QLabel;
 class QProgressBar;
 class QStackedWidget;
 
-namespace fp {
+namespace fp_v2 {
   class FloorPlanningWidget;
 }
 namespace FOEDAG {
@@ -241,7 +241,7 @@ class MainWindow : public QMainWindow, public TopLevelInterface {
   QAction* pinPlannerPinNameAction = nullptr;
   QAction* floorPlanningAction = nullptr;
 
-  fp::FloorPlanningWidget* m_floorPlanningWidget{nullptr};
+  fp_v2::FloorPlanningWidget* m_floorPlanningWidget{nullptr};
   // [aurora2#3068] A .qdc edited outside the panel can change the synthesis mode too.
   QFileSystemWatcher* m_qdcWatcher{nullptr};
   std::string m_qdcFingerprint;

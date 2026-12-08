@@ -171,8 +171,8 @@ add_library(compiler STATIC
 # generate_floorplanning.py, so it genuinely depends on the floorplanning core now.
 # Declared rather than left to link order: their other symbols happened to resolve
 # because libfoedag pulls them in first, which would not have covered this one.
-# floorplanning, not floorplanningui: the check needs the core model, not the panel.
-target_link_libraries(compiler PUBLIC Qt6::Widgets Qt6::Core Qt6::Gui Qt6::Xml qlcrypt::qlcrypt floorplanning)
+# floorplanning_v2, not floorplanningui_v2: the check needs the core model, not the panel.
+target_link_libraries(compiler PUBLIC Qt6::Widgets Qt6::Core Qt6::Gui Qt6::Xml qlcrypt::qlcrypt floorplanning_v2)
 target_compile_definitions(compiler PRIVATE COMPILER_LIBRARY)
 if(HAS_POWER_CALC_RESOURCE)
   target_compile_definitions(compiler PUBLIC HAS_POWER_CALC_RESOURCE)
