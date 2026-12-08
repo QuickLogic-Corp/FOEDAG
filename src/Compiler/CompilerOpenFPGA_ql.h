@@ -324,8 +324,13 @@ class CompilerOpenFPGA_ql : public Compiler {
  public:
   // [aurora2#1725] The Floor Planning panel asks for its reports: they run with every compile
   // while it is open, and on opening it writes whichever is missing.
-  void setFloorplanningPanelOpen(bool open) { m_floorplanningPanelOpen = open; }
+  void setFloorplanningPanelOpen(bool open) {
+    m_floorplanningPanelOpen = open;
+    if (open) m_ownerTableRequested = false;
+  }
   void RefreshFloorplanningReports();
+  // [aurora2#3068] The panel asks for one floorplanning synthesis before it first opens.
+  void requestOwnerTable() { m_ownerTableRequested = true; }
 
   /// Register an annotated relative-placement IP netlist (via the
   /// `ip_add_to_design` Tcl command, either as an explicit .eblif/.blif path
@@ -726,10 +731,11 @@ private:
 
   // [aurora2#1725] The yosys that runs synthesis: TabbyCAD's for Verific, else the bundled one.
   std::filesystem::path SynthesisYosysExecutable();
-  // [aurora2#1725] Whether that yosys's synthesis pass has -owner_table; probed once per binary,
-  // since an older plugin fails the whole run on an unknown option.
-  bool SynthPassHasOwnerTable(const std::filesystem::path& yosys, const std::string& pass);
-  std::map<std::string, bool> m_ownerTableSupport;
+  // [aurora2#1725] Whether that yosys's synthesis pass has an option (-owner_table);
+  // its help is read once per binary, since an older plugin fails the whole run on an unknown option.
+  bool SynthPassHasOption(const std::filesystem::path& yosys, const std::string& pass,
+                          const std::string& option);
+  std::map<std::string, std::string> m_synthPassHelp;
 
   // [aurora2#1725 stage P7] resource reporting -- writes design_resources.json, the one
   // schema the FloorPlanning UI sizes regions against, via
@@ -746,6 +752,10 @@ private:
   void RunFloorplanningReports(FlowPoint reached);
   bool QdcHasSetRegion();
   bool m_floorplanningPanelOpen = false;
+  // [aurora2#3068] Synthesis writes the owner table only for a project that floorplans;
+  // any other synthesis is the legacy flow, as in the 2026.3 releases.
+  bool OwnerTableWanted();
+  bool m_ownerTableRequested = false;
 
   // [aurora2#1725 stage P7] False, with every failing atom on the console, when a listed
   // atom is not placed inside its partition's region; that fails placement.

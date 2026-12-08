@@ -2682,6 +2682,40 @@ void MainWindow::floorPlanningActionTriggered()
       return;
     }
 
+    // [aurora2#3068] Without a set_region, synthesis is the legacy flow and writes no owner table.
+    if (!FileUtils::FileExists(fp::floorplanningArtifactOrBare(
+            compiler->ProjManager()->projectPath(), compiler->ProjManager()->projectName(),
+            "atomsets.json"))) {
+      QMessageBox box(QMessageBox::Information, "Floor Planning needs a new synthesis",
+                      "This project's QDC file has no region (set_region) yet. So synthesis "
+                      "ran in standard mode, as in earlier Aurora releases. It did not record "
+                      "which RTL instance owns each cell.\n\n"
+                      "Floor Planning needs that record to show the design's instances and "
+                      "their resources.\n\n"
+                      "Re-run synthesis in floorplanning mode? It records the owner of each "
+                      "cell, and maps LUTs inside each instance, so no LUT mixes two instances. "
+                      "This can use a few more LUTs. Packing and the later steps must run again.\n\n"
+                      "Synthesis stays in this mode while Floor Planning is open, and whenever "
+                      "the QDC file has a set_region. Otherwise it returns to standard mode.\n\n"
+                      "When synthesis finishes, open Floor Planning again.",
+                      QMessageBox::Cancel, this);
+      QPushButton* rerun = box.addButton("Re-run Synthesis", QMessageBox::AcceptRole);
+      box.setDefaultButton(rerun);
+      box.exec();
+      cleanFloorPlanningUI();
+      if (box.clickedButton() == rerun) {
+        if (m_taskManager->currentTask()) {
+          QMessageBox::information(this, "Floor Planning",
+                                   "A task is running. Wait for it to finish, then open "
+                                   "Floor Planning again.");
+        } else {
+          compiler->requestOwnerTable();
+          m_taskManager->startTask(SYNTHESIS);
+        }
+      }
+      return;
+    }
+
     // [aurora2#1725 stage P7] Everything read from disk now lives in
     // loadFloorPlanningData(), called once the widget below exists, so the post-compile
     // refresh path runs exactly the same load.
