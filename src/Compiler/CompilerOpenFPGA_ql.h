@@ -32,6 +32,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <vector>
 #include <QString>
 
+#include "Compiler/BlifParser.h"
 #include "Compiler/Compiler.h"
 #include "Compiler/CommandWrapper.h"
 #include "Compiler/TaskCompilationStateManager.h"
@@ -565,6 +566,8 @@ private:
   std::vector<std::filesystem::path> m_TempFileList;
   std::filesystem::path m_cryptdbPath;
 
+  BlifParser m_blifParser;
+
   /// Set only by the verific_parser Tcl command; unset means "not mentioned".
   std::optional<bool> m_useVerificFromTcl;
   std::unique_ptr<IncrementalBackend> m_incrementalBackend;
@@ -756,6 +759,8 @@ private:
   // [aurora2#1725] The two reports above, only for a project that floorplans: its .qdc has a
   // set_region, or the Floor Planning panel is open.
   void RunFloorplanningReports(FlowPoint reached);
+  // A .qdc whose first line is "# version 2.0" takes the v2 flow; anything else is legacy.
+  bool QdcIsVersion2();
   bool QdcHasSetRegion();
   bool m_floorplanningPanelOpen = false;
   // [aurora2#3068] Synthesis writes the owner table only when the .qdc has a set_region, or

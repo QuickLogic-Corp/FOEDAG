@@ -2962,9 +2962,21 @@ void CompilerOpenFPGA_ql::WarnSynthesisFlowChanged() {
                        "steps are out of date.");
 }
 
+bool CompilerOpenFPGA_ql::QdcIsVersion2() {
+  const std::filesystem::path qdc = QLSettingsManager::getInstance()->getQDCFilePath();
+  if (qdc.empty() || !FileUtils::FileExists(qdc)) return false;
+  std::ifstream stream(qdc);
+  std::string firstLine;
+  std::getline(stream, firstLine);
+  if (StringUtils::startsWith(firstLine, "\xEF\xBB\xBF")) firstLine.erase(0, 3);
+  if (!firstLine.empty() && firstLine.back() == '\r') firstLine.pop_back();
+  return firstLine == fp_v2::QdcSerializer::kVersionHeader;
+}
+
 bool CompilerOpenFPGA_ql::QdcHasSetRegion() {
   const std::filesystem::path qdc = QLSettingsManager::getInstance()->getQDCFilePath();
   if (qdc.empty() || !FileUtils::FileExists(qdc)) return false;
+  if (!QdcIsVersion2()) return false;
   for (std::string line : fp_v2::QdcSerializer::readCommands(qdc)) {
     line = StringUtils::trim(line);
     if (StringUtils::startsWith(line, "set_region ")) return true;
@@ -10069,6 +10081,25 @@ bool CompilerOpenFPGA_ql::buildFloorplan(FloorplanJob& job) {
   std::filesystem::path filepath_fpga_io_map_xml;
   filepath_fpga_io_map_xml = QLDeviceManager::getInstance()->deviceOpenFPGAIOMapFile();
 
+  const bool qdcIsVersion2 = QdcIsVersion2();
+  if (!qdcIsVersion2) {
+    std::filesystem::path netlist_path = getPostSynthBlifFilePath();
+
+    if (!fs::exists(netlist_path)){
+      if (!s_describeOnly) {
+        ErrorMessage("Post Synthesis blif Was Not Found!\n");
+        ErrorMessage("Design " + ProjManager()->projectName() + " IO Floor Plan Generation Failed!\n");
+      }
+      return false;
+    }
+
+    // Only a QDC's set_region needs the netlist parsed; a status query on the GUI
+    // thread skips it otherwise.
+    if (!s_describeOnly || fs::exists(QLSettingsManager::getInstance()->getQDCFilePath())) {
+      m_blifParser.load(netlist_path);
+    }
+  }
+
   std::filesystem::path floor_planning_constraint_filepath = QLSettingsManager::getInstance()->getQDCFilePath();
 
   std::string region_groups_str = "";
@@ -10090,6 +10121,7 @@ bool CompilerOpenFPGA_ql::buildFloorplan(FloorplanJob& job) {
       std::vector<std::string> elements;
     };
     std::vector<RegionGroup> regionGroups;
+    std::unordered_map<std::string, std::unordered_set<std::string>> partitionMap;
 
     std::vector<std::string> lines = fp_v2::QdcSerializer::readCommands(floor_planning_constraint_filepath);
     for (std::string line: lines) {
@@ -10121,6 +10153,40 @@ bool CompilerOpenFPGA_ql::buildFloorplan(FloorplanJob& job) {
               it->second->insert(signalName); // insert avoids duplicates
           }
         }
+        signalName.clear();
+      } else if (token == "set_region" && !qdcIsVersion2) {
+        iss >> signalName;
+        std::vector<std::string> elements;
+        std::vector<std::string> patterns = StringUtils::tokenize(signalName, ",");
+        for (const std::string& pattern: patterns) {
+          std::vector<std::string> patternElements = m_blifParser.findMatchingNames(pattern);
+          if (patternElements.empty()) {
+            ErrorMessage("QDC file contains invalid hierarchy pattern '" + pattern + "' in line: " + line + "\n");
+            return false;
+          } else {
+            elements.push_back(pattern);
+          }
+        }
+
+        std::string partition;
+        iss >> partition;
+        bool hasPartition = !iss.fail();
+
+        std::string partitionName; // optional partitionName as last argument, to keep compatibility with old qdc format
+        iss >> partitionName;
+        bool hasPartitionName = !iss.fail();
+
+        if (hasPartition) {
+          StringUtils::toLower(partition);
+          std::string partitionKey = hasPartitionName ? partitionName + "|" + partition : partition;
+          if (partitionMap.find(partitionKey) == partitionMap.end()) {
+            partitionMap[partitionKey] = {};
+          }
+          for (const std::string& element: elements) {
+            partitionMap[partitionKey].insert(element);
+          }
+        }
+
         signalName.clear();
       } else if (token == "set_region") {
         // [aurora2#1725] Read by the parser the panel and the batch checker use. Names go
@@ -10165,6 +10231,9 @@ bool CompilerOpenFPGA_ql::buildFloorplan(FloorplanJob& job) {
                       StringUtils::join(group.regions, ",") + "|" +
                       StringUtils::join(group.elements, ",") + ";";
     }
+    for (const auto& [partition, patternsSet]: partitionMap) {
+      partitionStr += "partition:" + partition + "|" + StringUtils::toString(patternsSet) + ";";
+    }
 
     // Output results
     if (!leftStr.empty())
@@ -10190,7 +10259,7 @@ bool CompilerOpenFPGA_ql::buildFloorplan(FloorplanJob& job) {
   // Errors stop the compile here, matching the panel's own refusal to save such a .qdc:
   // failing at the point it is read names the offending partition far more usefully than
   // whatever the packer does with it later. Warnings are advisory and let it proceed.
-  if (!s_describeOnly && fs::exists(floor_planning_constraint_filepath)) {
+  if (!s_describeOnly && qdcIsVersion2 && fs::exists(floor_planning_constraint_filepath)) {
     fp_v2::DeviceGrid::Issues issues;
     std::string checkError;
     const bool checked = fp_v2::FloorplanChecker::check(
@@ -10228,11 +10297,14 @@ bool CompilerOpenFPGA_ql::buildFloorplan(FloorplanJob& job) {
     }
   }
 
+  const std::filesystem::path generate_floorplanning_script =
+      qdcIsVersion2 ? std::filesystem::path("floorplanning") / "v2" / "generate_floorplanning.py"
+                    : std::filesystem::path("generate_floorplanning.py");
   std::filesystem::path generate_floorplanning_script_path =
-      InstalledScript(std::filesystem::path("generate_floorplanning.py"));
+      InstalledScript(generate_floorplanning_script);
   if (generate_floorplanning_script_path.empty()) {
-    ErrorMessage("Cannot locate scripts/generate_floorplanning.py in the "
-                 "installation. Floorplanning constraint generation failed!");
+    ErrorMessage("Cannot locate scripts/" + generate_floorplanning_script.generic_string() +
+                 " in the installation. Floorplanning constraint generation failed!");
     return false;
   }
       
@@ -10316,11 +10388,13 @@ bool CompilerOpenFPGA_ql::buildFloorplan(FloorplanJob& job) {
   args.push_back("--output_path");
   args.push_back(output_path.string());
   // VPR absorbs buffer LUTs unless the setting turns it off; the writer must not list them.
-  args.push_back("--absorb_buffer_luts");
-  args.push_back(QLSettingsManager::getStringValue("vpr", "netlist", "absorb_buffer_luts") ==
-                         "unchecked"
-                     ? "off"
-                     : "on");
+  if (qdcIsVersion2) {
+    args.push_back("--absorb_buffer_luts");
+    args.push_back(QLSettingsManager::getStringValue("vpr", "netlist", "absorb_buffer_luts") ==
+                           "unchecked"
+                       ? "off"
+                       : "on");
+  }
 
   if(fs::exists(pinTableFile)) {
     args.push_back("--pin_table_file");
@@ -10401,6 +10475,10 @@ bool CompilerOpenFPGA_ql::buildFloorplan(FloorplanJob& job) {
     job.removeBeforeRun.push_back(repack_constraints_out);
     job.removeBeforeRun.push_back(storedRepackConstraintsPath(ProjManager()->projectPath(),
                                                               ProjManager()->projectName()));
+  }
+  // The legacy writer leaves no manifest; a v2 run's would make the compliance check read it.
+  if (!qdcIsVersion2) {
+    job.removeBeforeRun.push_back(FloorplanningArtifact("constraints.manifest.json"));
   }
   if (!repack_constraints_private.empty()) {
     job.removeBeforeRun.push_back(repack_constraints_private);

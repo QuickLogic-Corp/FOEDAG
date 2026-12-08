@@ -90,6 +90,7 @@ set (SRC_CPP_LIST
   DumpOptions.cpp
   QLSettingsManager.cpp
   QLMetricsManager.cpp
+  BlifParser.cpp
   WildcardFileFinder.cpp
   DialogUtils.cpp
   PackLayout.cpp
@@ -136,6 +137,7 @@ set (SRC_H_INSTALL_LIST
   QLDevicePath.h
   QLSettingsManager.h
   QLMetricsManager.h
+  BlifParser.h
   WildcardFileFinder.h
   DialogUtils.h
   PackLayout.h
