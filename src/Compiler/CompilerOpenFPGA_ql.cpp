@@ -2938,12 +2938,12 @@ bool CompilerOpenFPGA_ql::SynthesisCanWriteOwnerTable() {
 CompilerOpenFPGA_ql::OwnerTableState CompilerOpenFPGA_ql::ownerTableState() {
   if (FileUtils::FileExists(FloorplanningAtomsets())) return OwnerTableState::Written;
   if (!SynthesisCanWriteOwnerTable()) return OwnerTableState::Unsupported;
-  if (QdcHasSetRegion()) return OwnerTableState::SynthesisOutdated;
+  if (QdcIsVersion2() && QdcHasSetRegion()) return OwnerTableState::SynthesisOutdated;
   return OwnerTableState::NoRegion;
 }
 
 bool CompilerOpenFPGA_ql::UseFloorplanningSynthesisFlow() {
-  return m_ownerTableRequested || QdcHasSetRegion();
+  return m_ownerTableRequested || (QdcIsVersion2() && QdcHasSetRegion());
 }
 
 bool CompilerOpenFPGA_ql::IsSynthesisFlowChanged() {
@@ -2976,7 +2976,6 @@ bool CompilerOpenFPGA_ql::QdcIsVersion2() {
 bool CompilerOpenFPGA_ql::QdcHasSetRegion() {
   const std::filesystem::path qdc = QLSettingsManager::getInstance()->getQDCFilePath();
   if (qdc.empty() || !FileUtils::FileExists(qdc)) return false;
-  if (!QdcIsVersion2()) return false;
   for (std::string line : fp_v2::QdcSerializer::readCommands(qdc)) {
     line = StringUtils::trim(line);
     if (StringUtils::startsWith(line, "set_region ")) return true;
@@ -2985,7 +2984,7 @@ bool CompilerOpenFPGA_ql::QdcHasSetRegion() {
 }
 
 void CompilerOpenFPGA_ql::RunFloorplanningReports(FlowPoint reached) {
-  if (!m_floorplanningPanelOpen && !QdcHasSetRegion()) {
+  if (!m_floorplanningPanelOpen && !(QdcIsVersion2() && QdcHasSetRegion())) {
     // Not wanted: drop the last run's reports, so the panel never reads stale ones.
     if (reached == FlowPoint::Synthesis) {
       std::filesystem::remove(FloorplanningArtifact("validation.json"));
