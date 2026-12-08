@@ -36,7 +36,11 @@ class QFileSystemWatcher;
 class QLabel;
 class QProgressBar;
 class QStackedWidget;
+class QProcess;
 
+namespace fp {
+  class FloorPlanningWidget;
+}
 namespace fp_v2 {
   class FloorPlanningWidget;
 }
@@ -86,6 +90,8 @@ class MainWindow : public QMainWindow, public TopLevelInterface {
   void pinAssignmentActionTriggered();
   void pinAssignmentChanged();
   void ipConfiguratorActionTriggered();
+  void floorPlanningLegacyActionTriggered();
+  void closeFloorPlanningLegacy(bool deleteNow = false);
   void floorPlanningActionTriggered();
 
   // [aurora2#1725 stage P7] Populate an ALREADY-CREATED FloorPlanning panel from the files
@@ -239,8 +245,11 @@ class MainWindow : public QMainWindow, public TopLevelInterface {
   QAction* simBitstreamAction = nullptr;
   QAction* defualtProjectPathAction = nullptr;
   QAction* pinPlannerPinNameAction = nullptr;
+  QAction* floorPlanningLegacyAction = nullptr;
   QAction* floorPlanningAction = nullptr;
 
+  fp::FloorPlanningWidget* m_floorPlanningLegacyWidget{nullptr};
+  QProcess* m_floorPlanningLegacyVpr{nullptr};
   fp_v2::FloorPlanningWidget* m_floorPlanningWidget{nullptr};
   // [aurora2#3068] A .qdc edited outside the panel can change the synthesis mode too.
   QFileSystemWatcher* m_qdcWatcher{nullptr};

@@ -83,6 +83,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "Compiler/QLSettingsManager.h"
 #include <QFileSystemWatcher>
 
+#include "FloorPlanning/FloorPlanningWidget.h"
+#include "FloorPlanning/SynthResourceExtractor.h"
 #include "FloorPlanning/v2/AtomSets.h"
 #include "FloorPlanning/v2/FloorPlanningWidget.h"
 #include "FloorPlanning/v2/FloorplanningPaths.h"
@@ -321,6 +323,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
       m_floorPlanningWidget = nullptr;
       delete floorPlanningWidget;
     }
+    closeFloorPlanningLegacy(/*deleteNow*/true);
     forceStopCompilation();
     event->accept();
   } else {
@@ -420,6 +423,7 @@ bool MainWindow::closeProject(bool force, bool skipWelcomePage) {
       floorPlanningAction->setChecked(false);
       floorPlanningActionTriggered();
     }
+    closeFloorPlanningLegacy();
     Project::Instance()->InitProject();
     newProjdialog->Reset();
     CloseOpenedTabs();
@@ -1186,7 +1190,12 @@ void MainWindow::createActions() {
   connect(ipConfiguratorAction, &QAction::triggered, this,
           &MainWindow::ipConfiguratorActionTriggered);
 
-  floorPlanningAction = new QAction(tr("Floorplanning"), this);
+  floorPlanningLegacyAction = new QAction(tr("Floorplanning"), this);
+  floorPlanningLegacyAction->setCheckable(true);
+  connect(floorPlanningLegacyAction, &QAction::triggered, this,
+          &MainWindow::floorPlanningLegacyActionTriggered);
+
+  floorPlanningAction = new QAction(tr("Floorplanning v2"), this);
   floorPlanningAction->setCheckable(true);
   connect(floorPlanningAction, &QAction::triggered, this,
           &MainWindow::floorPlanningActionTriggered);
@@ -2654,6 +2663,190 @@ void MainWindow::refreshFloorPlanningData()
   }
 }
 
+void MainWindow::closeFloorPlanningLegacy(bool deleteNow)
+{
+  if (m_floorPlanningLegacyVpr) {
+    m_floorPlanningLegacyVpr->disconnect();
+    m_floorPlanningLegacyVpr->kill();
+    m_floorPlanningLegacyVpr->waitForFinished();
+    m_floorPlanningLegacyVpr->deleteLater();
+    m_floorPlanningLegacyVpr = nullptr;
+  }
+  if (m_floorPlanningLegacyWidget) {
+    fp::FloorPlanningWidget* floorPlanningWidget = m_floorPlanningLegacyWidget;
+    m_floorPlanningLegacyWidget = nullptr;
+    floorPlanningWidget->disconnect(this);
+    // On application exit the event loop never runs again, so a deferred delete would
+    // only happen during teardown (see closeEvent).
+    if (deleteNow) {
+      delete floorPlanningWidget;
+    } else {
+      floorPlanningWidget->hide();
+      floorPlanningWidget->deleteLater();
+    }
+  }
+  QSignalBlocker sblocker(floorPlanningLegacyAction);
+  floorPlanningLegacyAction->setChecked(false);
+}
+
+void MainWindow::floorPlanningLegacyActionTriggered()
+{
+  auto cleanFloorPlanningUI = [this]() {
+      closeFloorPlanningLegacy();
+  };
+
+  if (floorPlanningLegacyAction->isChecked()) {
+    if (m_floorPlanningWidget) {
+      floorPlanningAction->setChecked(false);
+      floorPlanningActionTriggered();
+      if (m_floorPlanningWidget) {
+        cleanFloorPlanningUI();
+        return;
+      }
+    }
+
+    CompilerOpenFPGA_ql* compiler = static_cast<CompilerOpenFPGA_ql*>(m_compiler);
+    std::filesystem::path postSynthBlifFilePath = compiler->getPostSynthBlifFilePath();
+    if (FileUtils::FileExists(postSynthBlifFilePath)) {
+
+      std::shared_ptr<VprArchitectureFileProfider> archFileProviderPtr = std::make_shared<VprArchitectureFileProfider>(compiler);
+      if(archFileProviderPtr->get().empty()) {
+        QMessageBox::critical(this, "Floor Planning cannot be started.", "Cannot proceed without VPR Architecture file.");
+        cleanFloorPlanningUI();
+        return;
+      }
+
+      // device_layout.json (QLDeviceLayoutInfo) is the only source of
+      // floorplanning geometry now. Anything wrong with its contents is
+      // reported by DeviceGridDescriptor below, which names the key it could
+      // not read.
+      const std::filesystem::path deviceLayoutFile =
+          QLDeviceLayoutInfo::deviceLayoutJSONPath();
+      QLDeviceManager* device_manager = QLDeviceManager::getInstance();
+      const QLDeviceTarget current_device = device_manager->getCurrentDeviceTarget();
+      const QLDeviceLayoutSettings layout_settings =
+          device_manager->deviceLayoutSettings(current_device);
+      const bool deferred = QLDeviceLayoutInfo::layoutIsResolvedDuringPacking(
+          layout_settings, current_device);
+
+      // For AUTO/RESOURCES, the file existing is not enough on its own: it
+      // only ever gets removed the next time refresh() runs (a device
+      // reselect, or Packing itself), so one left over from an earlier,
+      // now-invalidated Packing run would otherwise be read as current. The
+      // Packing task's own status is what actually says whether this run's
+      // geometry is still good.
+      Task* packingTask = compiler->GetTaskManager()
+                              ? compiler->GetTaskManager()->task(PACKING)
+                              : nullptr;
+      const bool packingIsGreen =
+          (packingTask != nullptr) && (packingTask->status() == TaskStatus::Success);
+
+      if (!FileUtils::FileExists(deviceLayoutFile) || (deferred && !packingIsGreen)) {
+        const QString message =
+            deferred
+                ? QString("This device uses AUTO/RESOURCES layout sizing, so its fabric "
+                          "geometry is only known after Packing succeeds. Run Packing "
+                          "first, then start Floor Planning again.")
+                : QString("device_layout.json not found: %1")
+                      .arg(QString::fromStdString(deviceLayoutFile.string()));
+        QMessageBox::critical(this, "Floor Planning cannot be started.", message);
+        cleanFloorPlanningUI();
+        return;
+      }
+      fp::DeviceGridDescriptorPtr descriptor = std::make_shared<fp::DeviceGridDescriptor>(deviceLayoutFile);
+
+      if (descriptor->hasError()) {
+        QMessageBox::critical(this, "Floor Planning cannot be started.", descriptor->error());
+        cleanFloorPlanningUI();
+        return;
+      }
+      
+      if (!m_floorPlanningLegacyWidget) {
+        m_floorPlanningLegacyWidget = new fp::FloorPlanningWidget(compiler->ProjManager()->getProjectName());
+
+        connect(m_floorPlanningLegacyWidget, &fp::FloorPlanningWidget::closed, this, [cleanFloorPlanningUI]{
+          cleanFloorPlanningUI();
+        });
+        connect(m_floorPlanningLegacyWidget, &fp::FloorPlanningWidget::qdcFileSaved, this, [this, compiler](){
+          compiler->onQdcFileSaved();
+          updateSourceTree();
+        });
+      
+        m_floorPlanningLegacyWidget->setDeviceGridDescriptor(descriptor);
+
+        // vpr proc
+        QString vpr_program = "vpr";
+        QList<QString> args;
+        args.append(QString::fromStdString(archFileProviderPtr->get().string()));
+        args.append(QString::fromStdString(postSynthBlifFilePath.string()));
+        args.append("--circuit_format");
+        args.append("eblif");
+        args.append("--timing_analysis");
+        args.append("off");
+        args.append("--show_arch_resources");
+
+        QProcess* process = new QProcess;
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert("QT_QPA_PLATFORM",
+                   QString::fromStdString(Compiler::getQtPlatformPluginFor(
+                       Compiler::IsVprGuiCommand(args.join(" ").toStdString()))));
+        process->setProcessEnvironment(env);
+        const std::filesystem::path projectPath = compiler->ProjManager()->projectPath();
+        std::filesystem::current_path(projectPath);
+        m_floorPlanningLegacyVpr = process;
+        process->start(vpr_program, args);
+        //qDebug() << "run" << vpr_program << args.join(" ");
+
+        // non-blocking: once the command executes, use the result and update the device_data structure to store the layout details:
+        QObject::connect(process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this, [this, process, projectPath, cleanFloorPlanningUI, archFileProviderPtr](int exitCode) {
+          //QDebug() << "vpr netlist dump proc finished" << exitCode;
+          if (exitCode == 0) {
+            if (m_floorPlanningLegacyWidget) {
+              fp::SynthResourceExtractor resourceExtractor;
+              std::filesystem::path vprEchoBlifFilePath(projectPath / "atom_netlist.cleaned.echo.blif");
+              resourceExtractor.loadAtomNamesFromBlifFile(vprEchoBlifFilePath);
+              if (!resourceExtractor.elements().empty()) {
+                m_floorPlanningLegacyWidget->loadNetList(resourceExtractor.elements());
+                // QLSettingsManager::getInstance()->getQDCFilePath() returns empty if file doesn't exists, that's why we cannot use it,
+                // so we construct path based on json settings location file.
+                std::filesystem::path qdcFilePath = StringUtils::replaceAll(QLSettingsManager::getInstance()->settings_json_filepath.string(), ".json", ".qdc"); 
+      
+                m_floorPlanningLegacyWidget->setQdcFilePath(qdcFilePath, /*load*/true);
+              } else {
+                QMessageBox::critical(this, "Floor Planning cannot be started.", QString("Net list elements are empty. Something wrong with %1?").arg(QString::fromStdString(vprEchoBlifFilePath.string())));
+                cleanFloorPlanningUI();
+              }
+            } else {
+              // normally never shouldn't go here
+              QMessageBox::critical(this, "Floor Planning cannot be started.", QString("Unknown error"));
+              cleanFloorPlanningUI();
+            }
+          } else {
+            QMessageBox::critical(this, "Floor Planning cannot be started.", "VPR cannot dump netlist file");
+            cleanFloorPlanningUI();
+          }
+          if (m_floorPlanningLegacyVpr == process) {
+            m_floorPlanningLegacyVpr = nullptr;
+          }
+          process->deleteLater();
+        });
+      }
+      
+      m_floorPlanningLegacyWidget->show();
+    } else {
+      QMessageBox::critical(this, "Floor Planning cannot be started.", 
+        QString("%1 file is missing.\nPlease run SYNTHESIS task first and then activate Floor Planning again.")
+        .arg(QString::fromStdString(postSynthBlifFilePath.string())));
+      cleanFloorPlanningUI();
+    }
+  } else {
+    if (m_floorPlanningLegacyWidget) {
+      cleanFloorPlanningUI();
+    }
+  }
+}
+
+
 void MainWindow::floorPlanningActionTriggered()
 {
   auto cleanFloorPlanningUI = [this]() {
@@ -2668,6 +2861,7 @@ void MainWindow::floorPlanningActionTriggered()
   };
 
   if (floorPlanningAction->isChecked()) {
+    closeFloorPlanningLegacy();
     CompilerOpenFPGA_ql* compiler = static_cast<CompilerOpenFPGA_ql*>(m_compiler);
 
     // [aurora2#1725] Floorplanning is a post-synthesis activity. Every figure the panel
@@ -3016,6 +3210,7 @@ void MainWindow::updateViewMenu() {
   viewMenu->clear();
   viewMenu->addAction(ipConfiguratorAction);
   viewMenu->addAction(pinAssignmentAction);
+  viewMenu->addAction(floorPlanningLegacyAction);
   viewMenu->addAction(floorPlanningAction);
   const QList<QDockWidget*> dockwidgets = findChildren<QDockWidget*>();
   if (!dockwidgets.empty()) {
