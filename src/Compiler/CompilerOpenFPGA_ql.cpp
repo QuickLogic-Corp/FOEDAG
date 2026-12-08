@@ -480,8 +480,9 @@ bool CompilerOpenFPGA_ql::faultAfterTool(const std::string& stage) const {
   return true;
 }
 
-void CompilerOpenFPGA_ql::AfterCompileTask(Action /*action*/, bool ok) {
+void CompilerOpenFPGA_ql::AfterCompileTask(Action action, bool ok) {
   m_floorplanOutcome.reset();
+  if (action == Action::Synthesis) m_ownerTableRequested = false;
   backend().taskFinished(ok);
   if (m_statusRefresh) {
     m_statusRefresh->taskFinished();
@@ -2909,8 +2910,56 @@ bool CompilerOpenFPGA_ql::RunValidateInstances() {
   return true;
 }
 
-bool CompilerOpenFPGA_ql::OwnerTableWanted() {
-  return m_ownerTableRequested || m_floorplanningPanelOpen || QdcHasSetRegion();
+std::string CompilerOpenFPGA_ql::SynthPassName() {
+#if defined (AURORA_YOSYS_SYNTH_PASS_NAME)
+// https://stackoverflow.com/questions/2751870/how-exactly-does-the-double-stringize-trick-work
+#define STRINGIZE2(s) #s
+#define STRINGIZE(s) STRINGIZE2(s)
+  return STRINGIZE(AURORA_YOSYS_SYNTH_PASS_NAME);
+#else
+  return "synth_quicklogic";
+#endif
+}
+
+bool CompilerOpenFPGA_ql::SynthesisCanWriteOwnerTable() {
+  // The pass refuses -owner_table without -blif, so a template line that passes the
+  // options without -blif gets none.
+  std::istringstream lines{GetYosysScriptTemplate()};
+  for (std::string line; std::getline(lines, line);) {
+    if (line.find("${YOSYS_OPTIONS}") != std::string::npos &&
+        line.find("-blif") == std::string::npos) {
+      return false;
+    }
+  }
+  const std::filesystem::path yosys = SynthesisYosysExecutable();
+  return !yosys.empty() && SynthPassHasOption(yosys, SynthPassName(), "-owner_table");
+}
+
+CompilerOpenFPGA_ql::OwnerTableState CompilerOpenFPGA_ql::ownerTableState() {
+  if (FileUtils::FileExists(FloorplanningAtomsets())) return OwnerTableState::Written;
+  if (!SynthesisCanWriteOwnerTable()) return OwnerTableState::Unsupported;
+  if (QdcHasSetRegion()) return OwnerTableState::SynthesisOutdated;
+  return OwnerTableState::NoRegion;
+}
+
+bool CompilerOpenFPGA_ql::UseFloorplanningSynthesisFlow() {
+  return m_ownerTableRequested || QdcHasSetRegion();
+}
+
+bool CompilerOpenFPGA_ql::IsSynthesisFlowChanged() {
+  // The owner table on disk says which flow the last synthesis ran.
+  if (!FileUtils::FileExists(getPostSynthBlifFilePath())) return false;
+  return UseFloorplanningSynthesisFlow() !=
+         FileUtils::FileExists(FloorplanningAtomsets());
+}
+
+void CompilerOpenFPGA_ql::WarnSynthesisFlowChanged() {
+  WarningMessage(UseFloorplanningSynthesisFlow()
+                     ? "The QDC file now has a set_region, so synthesis must run again in "
+                       "floorplanning mode. Synthesis and the later steps are out of date."
+                     : "The QDC file has no set_region, so synthesis must run again in "
+                       "standard mode, as in earlier Aurora releases. Synthesis and the later "
+                       "steps are out of date.");
 }
 
 bool CompilerOpenFPGA_ql::QdcHasSetRegion() {
@@ -3209,6 +3258,10 @@ bool CompilerOpenFPGA_ql::Synthesize() {
   std::filesystem::remove(std::filesystem::path(ProjManager()->projectPath()) / "atomsets.json");
   std::filesystem::remove(FloorplanningArtifact("atomsets.json"));
 
+  Message(m_synthesisFloorplanningFlow
+              ? "Synthesis runs in floorplanning mode: it writes the owner table and maps "
+                "LUTs inside each RTL instance."
+              : "Synthesis runs in standard mode, as in earlier Aurora releases.");
   Message("Synthesis command: " + command->string());
   int status = ExecuteAndMonitorSystemCommand(command->string());
   CleanTempFiles();
@@ -13429,14 +13482,7 @@ std::unordered_map<int, CommandWrapperPtr> CompilerOpenFPGA_ql::getSynthesisComm
   
   yosysScript->apply("${PLUGIN_LOAD}", std::string("plugin -i ql-qlf"));
 
-#if defined (AURORA_YOSYS_SYNTH_PASS_NAME)
-// https://stackoverflow.com/questions/2751870/how-exactly-does-the-double-stringize-trick-work
-#define STRINGIZE2(s) #s
-#define STRINGIZE(s) STRINGIZE2(s)
-  const std::string synth_pass_name{STRINGIZE(AURORA_YOSYS_SYNTH_PASS_NAME)};
-#else
-  const std::string synth_pass_name{"synth_quicklogic"};
-#endif
+  const std::string synth_pass_name = SynthPassName();
   yosysScript->apply("${QL_SYNTH_PASS_NAME}", synth_pass_name);
 
   if (!ProjManager()->DesignTopModule().empty()) {
@@ -13661,20 +13707,9 @@ std::unordered_map<int, CommandWrapperPtr> CompilerOpenFPGA_ql::getSynthesisComm
   if (yosys_executable_path.empty()) return {};
 
   // [aurora2#1725] The owner table: which RTL instance owns each atom of the BLIF. The
-  // panel, the constraint writer and the checks all read it. The pass refuses -owner_table
-  // without -blif, so a template line that passes the options without -blif gets none.
-  bool options_with_blif = true;
-  {
-    std::istringstream lines{GetYosysScriptTemplate()};
-    for (std::string line; std::getline(lines, line);) {
-      if (line.find("${YOSYS_OPTIONS}") != std::string::npos &&
-          line.find("-blif") == std::string::npos) {
-        options_with_blif = false;
-      }
-    }
-  }
-  if (options_with_blif && OwnerTableWanted() &&
-      SynthPassHasOption(yosys_executable_path, synth_pass_name, "-owner_table")) {
+  // panel, the constraint writer and the checks all read it.
+  m_synthesisFloorplanningFlow = UseFloorplanningSynthesisFlow() && SynthesisCanWriteOwnerTable();
+  if (m_synthesisFloorplanningFlow) {
     yosys_options += " -owner_table " + FloorplanningPrefix() + "_atomsets.json";
     if (SynthPassHasOption(yosys_executable_path, synth_pass_name, "-owner_cut")) {
       yosys_options += " -owner_cut";
@@ -14488,6 +14523,7 @@ bool CompilerOpenFPGA_ql::hasCompilationCache() const
 }
 
 void CompilerOpenFPGA_ql::onQdcFileSaved() {
+  if (IsSynthesisFlowChanged()) WarnSynthesisFlowChanged();
   // Floorplan is a stage of its own under the engine; a save only makes it stale.
   if (m_engineSelected) {
     invalidateTaskStatuses();

@@ -2682,37 +2682,62 @@ void MainWindow::floorPlanningActionTriggered()
       return;
     }
 
-    // [aurora2#3068] Without a set_region, synthesis is the legacy flow and writes no owner table.
-    if (!FileUtils::FileExists(fp::floorplanningArtifactOrBare(
-            compiler->ProjManager()->projectPath(), compiler->ProjManager()->projectName(),
-            "atomsets.json"))) {
-      QMessageBox box(QMessageBox::Information, "Floor Planning needs a new synthesis",
-                      "This project's QDC file has no region (set_region) yet. So synthesis "
-                      "ran in standard mode, as in earlier Aurora releases. It did not record "
-                      "which RTL instance owns each cell.\n\n"
-                      "Floor Planning needs that record to show the design's instances and "
-                      "their resources.\n\n"
-                      "Re-run synthesis in floorplanning mode? It records the owner of each "
-                      "cell, and maps LUTs inside each instance, so no LUT mixes two instances. "
-                      "This can use a few more LUTs. Packing and the later steps must run again.\n\n"
-                      "Synthesis stays in this mode while Floor Planning is open, and whenever "
-                      "the QDC file has a set_region. Otherwise it returns to standard mode.\n\n"
-                      "When synthesis finishes, open Floor Planning again.",
+    QLDeviceManager* device_manager = QLDeviceManager::getInstance();
+    const QLDeviceTarget current_device = device_manager->getCurrentDeviceTarget();
+    const QLDeviceLayoutSettings layout_settings =
+        device_manager->deviceLayoutSettings(current_device);
+    const bool deferred = QLDeviceLayoutInfo::layoutIsResolvedDuringPacking(
+        layout_settings, current_device);
+
+    // [aurora2#3068] The panel needs the owner table, which only floorplanning
+    // synthesis writes.
+    using OwnerTableState = CompilerOpenFPGA_ql::OwnerTableState;
+    const OwnerTableState tableState = compiler->ownerTableState();
+    if (tableState == OwnerTableState::Unsupported) {
+      QMessageBox::critical(
+          this, "Floor Planning cannot be started.",
+          "This synthesis cannot write the owner table Floor Planning "
+          "needs: its synthesis plugin has no -owner_table, or the Yosys "
+          "script writes no BLIF (-blif).");
+      cleanFloorPlanningUI();
+      return;
+    }
+    if (tableState != OwnerTableState::Written) {
+      const bool noRegion = tableState == OwnerTableState::NoRegion;
+      QString text =
+          noRegion
+              ? "Floor Planning needs synthesis in floorplanning mode, which "
+                "records the RTL instance that owns each cell. Synthesis ran "
+                "in standard mode because the QDC file has no set_region.\n\n"
+                "Re-run synthesis in floorplanning mode? It can use a few "
+                "more LUTs. This runs once: afterwards, synthesis follows "
+                "the QDC file."
+              : "The QDC file has a set_region, but synthesis ran before it "
+                "was added, so it did not record the RTL instance that owns "
+                "each cell.\n\n"
+                "Re-run synthesis in floorplanning mode? It can use a few "
+                "more LUTs.";
+      if (deferred) {
+        text += "\n\nThis device is sized during Packing, so run Packing "
+                "too before opening Floor Planning again.";
+      }
+      QMessageBox box(QMessageBox::Information,
+                      "Floor Planning needs a new synthesis", text,
                       QMessageBox::Cancel, this);
-      QPushButton* rerun = box.addButton("Re-run Synthesis", QMessageBox::AcceptRole);
+      QPushButton* rerun =
+          box.addButton("Re-run Synthesis", QMessageBox::AcceptRole);
       box.setDefaultButton(rerun);
       box.exec();
       cleanFloorPlanningUI();
-      if (box.clickedButton() == rerun) {
-        if (m_taskManager->currentTask()) {
-          QMessageBox::information(this, "Floor Planning",
-                                   "A task is running. Wait for it to finish, then open "
-                                   "Floor Planning again.");
-        } else {
-          compiler->requestOwnerTable();
-          m_taskManager->startTask(SYNTHESIS);
-        }
+      if (box.clickedButton() != rerun) return;
+      if (m_taskManager->currentTask()) {
+        QMessageBox::information(this, "Floor Planning",
+                                 "A task is running. Wait for it to finish, "
+                                 "then open Floor Planning again.");
+        return;
       }
+      if (noRegion) compiler->requestOwnerTable();
+      m_taskManager->startTask(SYNTHESIS);
       return;
     }
 
@@ -2726,12 +2751,6 @@ void MainWindow::floorPlanningActionTriggered()
     // not read.
     const std::filesystem::path deviceLayoutFile =
         QLDeviceLayoutInfo::deviceLayoutJSONPath();
-    QLDeviceManager* device_manager = QLDeviceManager::getInstance();
-    const QLDeviceTarget current_device = device_manager->getCurrentDeviceTarget();
-    const QLDeviceLayoutSettings layout_settings =
-        device_manager->deviceLayoutSettings(current_device);
-    const bool deferred = QLDeviceLayoutInfo::layoutIsResolvedDuringPacking(
-        layout_settings, current_device);
 
     // For AUTO/RESOURCES, the file existing is not enough on its own: it
     // only ever gets removed the next time refresh() runs (a device
