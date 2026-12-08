@@ -288,6 +288,9 @@ class CompilerOpenFPGA_ql : public Compiler {
                                                      bool script_has_option,
                                                      const std::string& synth_log_name);
 
+  // True for a device file that Verific reads as a library, so a design can instantiate its cells.
+  static bool isVerificLibraryFile(const std::string& filename);
+
   std::string ToUpper(std::string str);
   std::string ToLower(std::string str);
   
