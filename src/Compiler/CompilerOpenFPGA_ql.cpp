@@ -10223,10 +10223,10 @@ bool CompilerOpenFPGA_ql::buildFloorplan(FloorplanJob& job) {
       Task* packing_task = GetTaskManager() ? GetTaskManager()->task(PACKING) : nullptr;
       if (!s_describeOnly && packing_task && packing_task->status() == TaskStatus::Success) {
         ErrorMessage("Packing generated the device, but its fabric size is unknown: " +
-                     deviceLayoutFile.string() + " was not written, because " +
+                     deviceLayoutFile.string() + " was not written from " +
                      (std::filesystem::path(ProjManager()->projectPath()) / "auto_device.log")
                          .string() +
-                     " has no 'Calculated layout' line. Cannot generate " +
+                     ". Cannot generate " +
                      output_path.string() + ". IO Floor Plan Generation Failed!");
         return false;
       }
