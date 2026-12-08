@@ -4900,6 +4900,31 @@ std::filesystem::path QLDeviceManager::deviceSynplifyScriptFile(QLDeviceTarget d
 }
 
 
+// The Synplify constraint file is optional: a device without the config key, or whose
+// file is missing, has none, and the flow carries on without it.
+std::filesystem::path QLDeviceManager::deviceSynplifyFdcFile(QLDeviceTarget device_target) {
+
+  if( !isDeviceTargetValid(device_target) ) {
+    device_target = this->device_target;
+  }
+
+  json device_target_config_json;
+  if( !loadDeviceConfigJSON(device_target, device_target_config_json) ||
+      !device_target_config_json.contains("AURORA_SYNPLIFY_TEMPLATE_FDC") ) {
+    return std::filesystem::path();
+  }
+
+  std::filesystem::path fdc_path =
+      deviceTypeDirPath(device_target) / device_target_config_json["AURORA_SYNPLIFY_TEMPLATE_FDC"].get<std::string>();
+
+  if( !FileUtils::FileExists(fdc_path) ) {
+    return std::filesystem::path();
+  }
+
+  return fdc_path;
+}
+
+
 std::filesystem::path QLDeviceManager::deviceSettingsTemplateFile(QLDeviceTarget device_target) {
 
   std::filesystem::path empty_path;
