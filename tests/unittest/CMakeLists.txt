@@ -40,6 +40,7 @@ set (CPP_LIST
     Settings/Settings_test.cpp
     IPGenerator/IPGenerator_test.cpp
     IPGenerator/IPDialogBox_gui_test.cpp
+    FloorPlanning/FloorPlanning_test.cpp
     FloorPlanning/v2/FloorPlanning_test.cpp
     NewProject/source_grid_test.cpp
     Utils/sequential_map_test.cpp
@@ -106,6 +107,7 @@ target_link_libraries(unittest PRIVATE
   gmock
   gtest_main
   pinassignment
+  floorplanning
   floorplanningui_v2
   newproject
   foedag

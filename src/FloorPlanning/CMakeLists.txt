@@ -26,6 +26,50 @@ include_directories(${PROJECT_SOURCE_DIR}/../../src ${CMAKE_CURRENT_BINARY_DIR}/
 
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/../../lib)
 
+set (SRC_LIST
+  # widgets
+  FloorPlanningWidget.cpp
+  DeviceGridWidget.cpp
+  SynthResourceHierarchyWidget.cpp
+  PartitionsListWidget.cpp
+  NewUniqueNameDialog.cpp
+  IssuesListWidget.cpp
+  CheckableButton.cpp
+  # widgets
+
+  DeviceGridDescriptor.cpp
+  SynthResourceExtractor.cpp
+  QdcSerializer.cpp
+  DeviceGrid.cpp
+  Tile.cpp
+  Partition.cpp
+  Region.cpp
+  PointAnimation.cpp
+)
+
+set (HDR_LIST
+  # widgets
+  FloorPlanningWidget.h
+  DeviceGridWidget.h
+  SynthResourceHierarchyWidget.h
+  PartitionsListWidget.h
+  NewUniqueNameDialog.h
+  IssuesListWidget.h
+  CheckableButton.h
+  # widgets
+
+  DeviceGridDescriptor.h
+  TileDescriptor.h
+  SynthResourceExtractor.h
+  QdcSerializer.h
+  DeviceGrid.h
+  Tile.h
+  Partition.h
+  Region.h
+  HierarhyElement.h
+  PointAnimation.h
+)
+
 # [aurora2#1725] Two targets, not one. The core half carries no QWidget and no
 # Q_OBJECT, so anything that only needs to read a .qdc or run the headless check --
 # the compiler does both -- links it without dragging in the panel. The UI
@@ -89,6 +133,22 @@ set(QRC_LIST
     data/floorplanning_resource.qrc
 )
 
+# Both panels share these images; one target so the resource is defined once.
+add_library(floorplanning_resources STATIC
+  ${QRC_LIST}
+)
+
+target_link_libraries(floorplanning_resources PUBLIC Qt6::Core)
+
+add_library(floorplanning STATIC
+  ${SRC_LIST}
+  ${HDR_LIST}
+)
+
+target_link_libraries(floorplanning PUBLIC floorplanning_resources Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Xml)
+
+target_compile_definitions(floorplanning PRIVATE FP_UI_MARGIN=0)
+
 add_library(floorplanning_v2 STATIC
   ${FLOORPLANNING_SRC_LIST}
   ${FLOORPLANNING_HDR_LIST}
@@ -102,15 +162,16 @@ target_link_libraries(floorplanning_v2 PUBLIC Qt6::Core Qt6::Gui Qt6::Xml)
 add_library(floorplanningui_v2 STATIC
   ${FLOORPLANNINGUI_SRC_LIST}
   ${FLOORPLANNINGUI_HDR_LIST}
-  ${QRC_LIST}
 )
 
-target_link_libraries(floorplanningui_v2 PUBLIC floorplanning_v2 Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Xml)
+target_link_libraries(floorplanningui_v2 PUBLIC floorplanning_v2 floorplanning_resources Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Xml)
 
 target_compile_definitions(floorplanningui_v2 PRIVATE FP_UI_MARGIN=0)
 
 install (
-  FILES ${CMAKE_CURRENT_BINARY_DIR}/../../lib/$<TARGET_FILE_NAME:floorplanning_v2>
+  FILES ${CMAKE_CURRENT_BINARY_DIR}/../../lib/$<TARGET_FILE_NAME:floorplanning_resources>
+        ${CMAKE_CURRENT_BINARY_DIR}/../../lib/$<TARGET_FILE_NAME:floorplanning>
+        ${CMAKE_CURRENT_BINARY_DIR}/../../lib/$<TARGET_FILE_NAME:floorplanning_v2>
         ${CMAKE_CURRENT_BINARY_DIR}/../../lib/$<TARGET_FILE_NAME:floorplanningui_v2>
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/foedag)
 
@@ -125,6 +186,19 @@ install(
 
 
 if (STANDALONE_FP_APP)
+    add_executable(floorplanning_bin
+        Test/FloorPlanning_main.cpp
+        ../Utils/StringUtils.cpp
+        ../Utils/FileUtils.cpp
+        ../Widgets/RoundProgressWidget.cpp
+        ../Utils/StringUtils.h
+        ../Utils/FileUtils.h
+        ../Widgets/RoundProgressWidget.h
+    )
+    target_link_libraries(floorplanning_bin PUBLIC floorplanning Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Xml)
+
+    target_compile_definitions(floorplanning_bin PRIVATE FP_UI_MARGIN=0)
+
     add_executable(floorplanning_bin_v2
         v2/Test/FloorPlanning_main.cpp
         ../Utils/StringUtils.cpp
