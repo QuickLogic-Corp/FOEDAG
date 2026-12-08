@@ -5049,6 +5049,14 @@ CompilerOpenFPGA_ql::MaxChainLengthDecision CompilerOpenFPGA_ql::decideMaxChainL
 }
 
 
+bool CompilerOpenFPGA_ql::isVerificLibraryFile(const std::string& filename) {
+  static const std::regex simulation_or_macro_file(".*(_sim|_macros)\\.v", std::regex::icase);
+  static const std::regex dsp4_cell_file("QL_DSP4\\.v", std::regex::icase);
+  return std::regex_match(filename, simulation_or_macro_file) ||
+         std::regex_match(filename, dsp4_cell_file);
+}
+
+
 bool CompilerOpenFPGA_ql::Packing() {
 #ifndef DISABLE_COMPILER_TEMP_FILES_GUARD_WORKAROUND
   auto tmpFilesGuard = sg::make_scope_guard([this] {
@@ -12769,6 +12777,22 @@ long double CompilerOpenFPGA_ql::PowerEstimator_Leakage() {
 }
 #endif // LEGACY_POWER_CALCULATOR
 
+// Copies the device's Synplify constraint file into the project folder and returns the
+// .prj line that adds it. Returns an empty string when the device has no such file.
+static std::string copyDeviceFdcIntoProject(const std::filesystem::path& project_path,
+                                            const std::string& project_name,
+                                            std::filesystem::path& project_fdc_path,
+                                            std::error_code& copy_error) {
+  std::filesystem::path device_fdc_path = QLDeviceManager::getInstance()->deviceSynplifyFdcFile();
+  if (device_fdc_path.empty()) {
+    return std::string();
+  }
+  project_fdc_path = project_path / (project_name + ".fdc");
+  std::filesystem::copy_file(device_fdc_path, project_fdc_path,
+                             std::filesystem::copy_options::overwrite_existing, copy_error);
+  return "add_file -fpga_constraint " + FileUtils::AdjustPath(project_fdc_path.string());
+}
+
 std::unordered_map<int, CommandWrapperPtr> CompilerOpenFPGA_ql::getSynthesisCommands()
 {
   std::unordered_map<int, CommandWrapperPtr> commands;
@@ -12864,7 +12888,8 @@ std::unordered_map<int, CommandWrapperPtr> CompilerOpenFPGA_ql::getSynthesisComm
       std::string bram_type;
 
       json device_target_config_json;
-      if(QLDeviceManager::getInstance()->loadDeviceConfigJSON(current_device_target, device_target_config_json)) {
+      bool device_config_loaded = QLDeviceManager::getInstance()->loadDeviceConfigJSON(current_device_target, device_target_config_json);
+      if(device_config_loaded) {
           bram_type = device_target_config_json["BRAM_TYPE"].get<std::string>();
       }
       if(bram_type == "TDP" || bram_type == "TDP_ECC"){
@@ -12873,8 +12898,12 @@ std::unordered_map<int, CommandWrapperPtr> CompilerOpenFPGA_ql::getSynthesisComm
       else if (bram_type == "SDP" || bram_type == "SDP_ECC"){
         synplifyScript->apply("${SDP_BRAM_VALUE}", "1");
       }
+      else if (device_config_loaded && bram_type.empty()) {
+        // an empty BRAM_TYPE is valid: the device has no BRAM
+        synplifyScript->apply("${SDP_BRAM_VALUE}", "0");
+      }
       else{
-        ErrorMessage("BRAM_TYPE specified is not TDP, TDP_ECC, SDP, or SDP_ECC.");
+        ErrorMessage("BRAM_TYPE specified is not TDP, TDP_ECC, SDP, SDP_ECC, or empty (no BRAM).");
       }
 
       synplifyScript->apply("${DSP4_VALUE}", deviceHasDspV4(device_target_config_json) ? "1" : "0");
@@ -12934,6 +12963,17 @@ std::unordered_map<int, CommandWrapperPtr> CompilerOpenFPGA_ql::getSynthesisComm
       }
     } else {
        synplifyScript->apply("${READ_SDC_FILE}", std::string("# [skipped] read sdc as the synplify mode is area."));
+    }
+
+    std::filesystem::path project_fdc_path;
+    std::error_code fdc_copy_error;
+    synplifyScript->apply("${READ_FDC_FILE}",
+                          copyDeviceFdcIntoProject(ProjManager()->projectPath(), ProjManager()->projectName(),
+                                                   project_fdc_path, fdc_copy_error));
+    if (fdc_copy_error) {
+      ErrorMessage("Cannot copy the device Synplify constraint file: " + fdc_copy_error.message());
+    } else if (!project_fdc_path.empty()) {
+      synplifyScript->addFile(project_fdc_path);
     }
 
     std::string synplify_maxfan = QLSettingsManager::getInstance()->getStringValue("synplify", "general", "max_fan");
@@ -13143,10 +13183,7 @@ std::unordered_map<int, CommandWrapperPtr> CompilerOpenFPGA_ql::getSynthesisComm
 
       for (std::filesystem::path yosys_module_path : yosys_modules_pathlist) {
 
-        std::string sim_verilog_pattern = ".*(_sim|_macros)\\.v";
-
-        if (std::regex_match(yosys_module_path.filename().string(),
-                            std::regex(sim_verilog_pattern, std::regex::icase))) {
+        if (isVerificLibraryFile(yosys_module_path.filename().string())) {
 
             fileList += std::string("verific -vlog2k -lib ") + 
                         yosys_module_path.string() +

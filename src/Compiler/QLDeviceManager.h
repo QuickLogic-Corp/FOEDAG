@@ -437,6 +437,7 @@ class QLDeviceManager : public QObject {
 
   std::filesystem::path deviceYosysScriptFile(QLDeviceTarget device_target = QLDeviceTarget());
   std::filesystem::path deviceSynplifyScriptFile(QLDeviceTarget device_target = QLDeviceTarget());
+  std::filesystem::path deviceSynplifyFdcFile(QLDeviceTarget device_target = QLDeviceTarget());
   std::filesystem::path deviceOpenFPGAScriptFile(QLDeviceTarget device_target = QLDeviceTarget());
 
   std::filesystem::path deviceSettingsTemplateFile(QLDeviceTarget device_target);
