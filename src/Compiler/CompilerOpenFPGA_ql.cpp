@@ -2965,12 +2965,7 @@ void CompilerOpenFPGA_ql::WarnSynthesisFlowChanged() {
 bool CompilerOpenFPGA_ql::QdcIsVersion2() {
   const std::filesystem::path qdc = QLSettingsManager::getInstance()->getQDCFilePath();
   if (qdc.empty() || !FileUtils::FileExists(qdc)) return false;
-  std::ifstream stream(qdc);
-  std::string firstLine;
-  std::getline(stream, firstLine);
-  if (StringUtils::startsWith(firstLine, "\xEF\xBB\xBF")) firstLine.erase(0, 3);
-  if (!firstLine.empty() && firstLine.back() == '\r') firstLine.pop_back();
-  return firstLine == fp_v2::QdcSerializer::kVersionHeader;
+  return fp_v2::QdcSerializer::isVersion2(qdc);
 }
 
 bool CompilerOpenFPGA_ql::QdcHasSetRegion() {

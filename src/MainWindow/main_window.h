@@ -92,6 +92,8 @@ class MainWindow : public QMainWindow, public TopLevelInterface {
   void ipConfiguratorActionTriggered();
   void floorPlanningLegacyActionTriggered();
   void closeFloorPlanningLegacy(bool deleteNow = false);
+  // Backs up a .qdc the other panel version wrote and warns; false when the backup failed.
+  bool backUpQdcOfOtherVersion(bool panelIsVersion2);
   void floorPlanningActionTriggered();
 
   // [aurora2#1725 stage P7] Populate an ALREADY-CREATED FloorPlanning panel from the files

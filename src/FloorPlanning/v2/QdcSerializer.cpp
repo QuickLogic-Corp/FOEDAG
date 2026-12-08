@@ -8,6 +8,8 @@
 
 #include <QDebug>
 
+#include <fstream>
+
 #include <map>
 #include <stdexcept>
 #include <utility>
@@ -354,6 +356,20 @@ void QdcSerializer::load(DeviceGrid& device, const std::vector<std::string>& lin
             m_reservedContent += line + "\n";
         }
     }
+}
+
+bool QdcSerializer::isVersion2(const std::filesystem::path& filePath)
+{
+    std::ifstream stream(filePath);
+    std::string firstLine;
+    std::getline(stream, firstLine);
+    if (FOEDAG::StringUtils::startsWith(firstLine, "\xEF\xBB\xBF")) {
+        firstLine.erase(0, 3);
+    }
+    if (!firstLine.empty() && firstLine.back() == '\r') {
+        firstLine.pop_back();
+    }
+    return firstLine == kVersionHeader;
 }
 
 std::vector<std::string> QdcSerializer::readCommands(const std::filesystem::path& filePath)

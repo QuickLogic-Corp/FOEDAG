@@ -36,6 +36,8 @@ public:
     void load(DeviceGrid& device, const std::vector<std::string>& lines);
 
     static std::vector<std::string> readCommands(const std::filesystem::path& filePath);
+    // True when the file's first line is kVersionHeader; a BOM and a CR are ignored.
+    static bool isVersion2(const std::filesystem::path& filePath);
 
     static std::optional<TileDescriptor> extractGridCoord(const std::string& data);
 

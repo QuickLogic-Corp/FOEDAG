@@ -1989,6 +1989,18 @@ TEST(QdcSerializer, SaveWritesTheVersionHeaderOnce)
     EXPECT_EQ(content.find(header, 1), std::string::npos);
 }
 
+TEST(QdcSerializer, OnlyTheFirstLineDecidesTheVersion)
+{
+    EXPECT_TRUE(fp_v2::QdcSerializer::isVersion2(writeQdc("fp_ver_lf", "# version 2.0\nset_region i_a clb(2,4)\n")));
+    EXPECT_TRUE(fp_v2::QdcSerializer::isVersion2(writeQdc("fp_ver_crlf", "# version 2.0\r\n")));
+    EXPECT_TRUE(fp_v2::QdcSerializer::isVersion2(writeQdc("fp_ver_bom", "\xEF\xBB\xBF# version 2.0\n")));
+    EXPECT_FALSE(fp_v2::QdcSerializer::isVersion2(writeQdc("fp_ver_legacy", "set_region out[0] dsp(18,2)\n")));
+    EXPECT_FALSE(fp_v2::QdcSerializer::isVersion2(writeQdc("fp_ver_second", "# rationale\n# version 2.0\n")));
+    EXPECT_FALSE(fp_v2::QdcSerializer::isVersion2(writeQdc("fp_ver_extra", "# version 2.0 draft\n")));
+    EXPECT_FALSE(fp_v2::QdcSerializer::isVersion2(writeQdc("fp_ver_empty", "")));
+    EXPECT_FALSE(fp_v2::QdcSerializer::isVersion2(std::filesystem::temp_directory_path() / "fp_ver_missing_no_such.qdc"));
+}
+
 TEST(QdcSerializer, ATrailingCommentDoesNotStealThePartitionName)
 {
     // The name is taken only when there are exactly four tokens, so a comment left in the

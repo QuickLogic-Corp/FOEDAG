@@ -81,6 +81,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "WidgetFactory.h"
 #include "foedag_version.h"
 #include "Compiler/QLSettingsManager.h"
+#include <QDateTime>
 #include <QFileSystemWatcher>
 
 #include "FloorPlanning/FloorPlanningWidget.h"
@@ -90,6 +91,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "FloorPlanning/v2/FloorplanningPaths.h"
 #include "FloorPlanning/v2/RtlInstanceModel.h"
 #include "FloorPlanning/v2/Partition.h"
+#include "FloorPlanning/v2/QdcSerializer.h"
 #include "nlohmann_json/json.hpp"
 
 using namespace FOEDAG;
@@ -2663,6 +2665,48 @@ void MainWindow::refreshFloorPlanningData()
   }
 }
 
+bool MainWindow::backUpQdcOfOtherVersion(bool panelIsVersion2)
+{
+  const std::filesystem::path qdc = StringUtils::replaceAll(
+      QLSettingsManager::getInstance()->settings_json_filepath.string(), ".json", ".qdc");
+  std::error_code ec;
+  if (!std::filesystem::exists(qdc, ec) || std::filesystem::file_size(qdc, ec) == 0) {
+    return true;
+  }
+  const bool fileIsVersion2 = fp_v2::QdcSerializer::isVersion2(qdc);
+  if (fileIsVersion2 == panelIsVersion2) {
+    return true;
+  }
+
+  const std::string stem = qdc.string() + (fileIsVersion2 ? ".v2." : ".v1.") +
+                           QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss").toStdString();
+  std::filesystem::path backup = stem + ".bak";
+  for (int n = 1; std::filesystem::exists(backup, ec); ++n) {
+    backup = stem + "-" + std::to_string(n) + ".bak";
+  }
+  if (!std::filesystem::copy_file(qdc, backup, ec)) {
+    QMessageBox::critical(this, "Floor Planning cannot be started.",
+                          QString("%1 was written by %2, and backing it up to %3 failed: %4")
+                              .arg(QString::fromStdString(qdc.string()),
+                                   fileIsVersion2 ? "Floorplanning v2" : "the legacy Floorplanning",
+                                   QString::fromStdString(backup.string()),
+                                   QString::fromStdString(ec.message())));
+    return false;
+  }
+
+  QMessageBox::warning(
+      this, "Floorplanning",
+      QString("%1 was written by %2.\n\n"
+              "This panel loads what it can read from it. Saving rewrites the file "
+              "in the %3 format.\n\n"
+              "The original is backed up as %4.")
+          .arg(QString::fromStdString(qdc.filename().string()),
+               fileIsVersion2 ? "Floorplanning v2" : "the legacy Floorplanning",
+               panelIsVersion2 ? "Floorplanning v2" : "legacy Floorplanning",
+               QString::fromStdString(backup.string())));
+  return true;
+}
+
 void MainWindow::closeFloorPlanningLegacy(bool deleteNow)
 {
   if (m_floorPlanningLegacyVpr) {
@@ -2760,7 +2804,12 @@ void MainWindow::floorPlanningLegacyActionTriggered()
         cleanFloorPlanningUI();
         return;
       }
-      
+
+      if (!backUpQdcOfOtherVersion(/*panelIsVersion2*/false)) {
+        cleanFloorPlanningUI();
+        return;
+      }
+
       if (!m_floorPlanningLegacyWidget) {
         m_floorPlanningLegacyWidget = new fp::FloorPlanningWidget(compiler->ProjManager()->getProjectName());
 
@@ -2987,6 +3036,11 @@ void MainWindow::floorPlanningActionTriggered()
 
     if (descriptor->hasError()) {
       QMessageBox::critical(this, "Floor Planning cannot be started.", descriptor->error());
+      cleanFloorPlanningUI();
+      return;
+    }
+
+    if (!backUpQdcOfOtherVersion(/*panelIsVersion2*/true)) {
       cleanFloorPlanningUI();
       return;
     }
