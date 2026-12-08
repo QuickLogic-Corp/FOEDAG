@@ -1193,11 +1193,13 @@ void MainWindow::createActions() {
           &MainWindow::ipConfiguratorActionTriggered);
 
   floorPlanningLegacyAction = new QAction(tr("Floorplanning"), this);
+  floorPlanningLegacyAction->setObjectName("actionFloorplanning");
   floorPlanningLegacyAction->setCheckable(true);
   connect(floorPlanningLegacyAction, &QAction::triggered, this,
           &MainWindow::floorPlanningLegacyActionTriggered);
 
   floorPlanningAction = new QAction(tr("Floorplanning v2"), this);
+  floorPlanningAction->setObjectName("actionFloorplanningV2");
   floorPlanningAction->setCheckable(true);
   connect(floorPlanningAction, &QAction::triggered, this,
           &MainWindow::floorPlanningActionTriggered);
@@ -2812,6 +2814,7 @@ void MainWindow::floorPlanningLegacyActionTriggered()
 
       if (!m_floorPlanningLegacyWidget) {
         m_floorPlanningLegacyWidget = new fp::FloorPlanningWidget(compiler->ProjManager()->getProjectName());
+        m_floorPlanningLegacyWidget->setObjectName("floorPlanningLegacyWindow");
 
         connect(m_floorPlanningLegacyWidget, &fp::FloorPlanningWidget::closed, this, [cleanFloorPlanningUI]{
           cleanFloorPlanningUI();
@@ -2841,7 +2844,8 @@ void MainWindow::floorPlanningLegacyActionTriggered()
                        Compiler::IsVprGuiCommand(args.join(" ").toStdString()))));
         process->setProcessEnvironment(env);
         const std::filesystem::path projectPath = compiler->ProjManager()->projectPath();
-        std::filesystem::current_path(projectPath);
+        // Not current_path(): the settings and .qdc paths can be relative to Aurora's own.
+        process->setWorkingDirectory(QString::fromStdString(projectPath.string()));
         m_floorPlanningLegacyVpr = process;
         process->start(vpr_program, args);
         //qDebug() << "run" << vpr_program << args.join(" ");
