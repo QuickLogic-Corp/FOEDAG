@@ -26,6 +26,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <QTimer>
 #include <QtWidgets>
 #include <fstream>
+#include <sstream>
 
 #include "Compiler/Compiler.h"
 #include "Compiler/CompilerOpenFPGA_ql.h"
@@ -80,6 +81,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "WidgetFactory.h"
 #include "foedag_version.h"
 #include "Compiler/QLSettingsManager.h"
+#include <QFileSystemWatcher>
 
 #include "FloorPlanning/AtomSets.h"
 #include "FloorPlanning/FloorPlanningWidget.h"
@@ -265,6 +267,7 @@ MainWindow::MainWindow(Session* session)
 
   QObject::connect(QLSettingsManager::getInstance(), &QLSettingsManager::settingsChanged, this, [this](){
     m_compiler->invalidateTaskStatuses();
+    watchQdcFile();
   });
   QObject::connect(DesignFileWatcher::Instance(), &DesignFileWatcher::designFilesChanged, this, [this](){
     m_compiler->invalidateTaskStatuses();
@@ -328,6 +331,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 void MainWindow::ScriptFinished() {
   ProgressVisible(false);
   DesignFileWatcher::Instance()->updateDesignFileWatchers(m_projectManager);
+  watchQdcFile();
   saveSettings();
 }
 
@@ -2083,6 +2087,7 @@ void MainWindow::ReShowWindow(QString strProject) {
 
   // Update watcher files on newly created project
   DesignFileWatcher::Instance()->updateDesignFileWatchers(m_projectManager);
+  watchQdcFile();
 }
 
 void MainWindow::clearDockWidgets() {
@@ -2704,11 +2709,17 @@ void MainWindow::floorPlanningActionTriggered()
     }
     if (tableState != OwnerTableState::Written) {
       const bool noRegion = tableState == OwnerTableState::NoRegion;
+      const std::filesystem::path qdc =
+          QLSettingsManager::getInstance()->getQDCFilePath();
+      const QString standardReason =
+          qdc.empty() || !FileUtils::FileExists(qdc)
+              ? "the project has no QDC file"
+              : "the QDC file has no set_region";
       QString text =
           noRegion
               ? "Floor Planning needs synthesis in floorplanning mode, which "
                 "records the RTL instance that owns each cell. Synthesis ran "
-                "in standard mode because the QDC file has no set_region.\n\n"
+                "in standard mode because " + standardReason + ".\n\n"
                 "Re-run synthesis in floorplanning mode? It can use a few "
                 "more LUTs. This runs once: afterwards, synthesis follows "
                 "the QDC file."
@@ -2803,6 +2814,7 @@ void MainWindow::floorPlanningActionTriggered()
     });
     connect(m_floorPlanningWidget, &fp::FloorPlanningWidget::qdcFileSaved, this, [this, compiler](){
       compiler->onQdcFileSaved();
+      watchQdcFile();
       updateSourceTree();
     });
 
@@ -3050,6 +3062,49 @@ void MainWindow::slotTabChanged(int index) {
                  m_projectManager->getProjectName(), m_projectInfo.name);
 }
 
+static std::string QdcFingerprint() {
+  const std::filesystem::path qdc = QLSettingsManager::getInstance()->getQDCFilePath();
+  if (qdc.empty() || !FileUtils::FileExists(qdc)) return {};
+  std::ifstream stream(qdc, std::ios::binary);
+  std::ostringstream content;
+  content << stream.rdbuf();
+  return qdc.string() + '\n' + content.str();
+}
+
+// Re-reads the .qdc state as the baseline, without acting on it.
+void MainWindow::watchQdcFile() {
+  if (!m_qdcWatcher) {
+    m_qdcWatcher = new QFileSystemWatcher(this);
+    connect(m_qdcWatcher, &QFileSystemWatcher::fileChanged, this,
+            &MainWindow::onQdcMaybeChanged);
+    // A deleted or newly created .qdc, and editors that save by replacing the file,
+    // show up only as a change to its directory.
+    connect(m_qdcWatcher, &QFileSystemWatcher::directoryChanged, this,
+            &MainWindow::onQdcMaybeChanged);
+  }
+  m_qdcFingerprint = QdcFingerprint();
+  QStringList watched = m_qdcWatcher->files() + m_qdcWatcher->directories();
+  if (!watched.isEmpty()) m_qdcWatcher->removePaths(watched);
+  QStringList paths;
+  if (m_projectManager && !m_projectManager->getProjectPath().isEmpty()) {
+    paths << m_projectManager->getProjectPath();
+  }
+  const std::filesystem::path qdc = QLSettingsManager::getInstance()->getQDCFilePath();
+  if (!qdc.empty() && FileUtils::FileExists(qdc)) {
+    paths << QString::fromStdString(qdc.string())
+          << QString::fromStdString(qdc.parent_path().string());
+  }
+  paths.removeDuplicates();
+  if (!paths.isEmpty()) m_qdcWatcher->addPaths(paths);
+}
+
+void MainWindow::onQdcMaybeChanged() {
+  if (QdcFingerprint() == m_qdcFingerprint) return;
+  watchQdcFile();
+  if (!m_compiler || !m_projectManager || m_projectManager->getDesignFiles().empty()) return;
+  static_cast<CompilerOpenFPGA_ql*>(m_compiler)->onQdcFileSaved();
+}
+
 void MainWindow::handleProjectOpened() {
   // this fires after openProject() has been fired
 
@@ -3060,6 +3115,7 @@ void MainWindow::handleProjectOpened() {
   updateSourceTree();
   // Update watcher files
   DesignFileWatcher::Instance()->updateDesignFileWatchers(m_projectManager);
+  watchQdcFile();
 }
 
 void MainWindow::saveWelcomePageConfig() {
