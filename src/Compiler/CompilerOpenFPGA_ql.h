@@ -726,10 +726,11 @@ private:
 
   // [aurora2#1725] The yosys that runs synthesis: TabbyCAD's for Verific, else the bundled one.
   std::filesystem::path SynthesisYosysExecutable();
-  // [aurora2#1725] Whether that yosys's synthesis pass has -owner_table; probed once per binary,
-  // since an older plugin fails the whole run on an unknown option.
-  bool SynthPassHasOwnerTable(const std::filesystem::path& yosys, const std::string& pass);
-  std::map<std::string, bool> m_ownerTableSupport;
+  // [aurora2#1725] Whether that yosys's synthesis pass has an option (-owner_table, -owner_cut);
+  // its help is read once per binary, since an older plugin fails the whole run on an unknown option.
+  bool SynthPassHasOption(const std::filesystem::path& yosys, const std::string& pass,
+                          const std::string& option);
+  std::map<std::string, std::string> m_synthPassHelp;
 
   // [aurora2#1725 stage P7] resource reporting -- writes design_resources.json, the one
   // schema the FloorPlanning UI sizes regions against, via

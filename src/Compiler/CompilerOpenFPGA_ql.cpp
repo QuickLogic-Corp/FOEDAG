@@ -2833,25 +2833,26 @@ std::filesystem::path CompilerOpenFPGA_ql::SynthesisYosysExecutable() {
   return yosys_executable_path;
 }
 
-bool CompilerOpenFPGA_ql::SynthPassHasOwnerTable(const std::filesystem::path& yosys,
-                                                 const std::string& pass) {
+bool CompilerOpenFPGA_ql::SynthPassHasOption(const std::filesystem::path& yosys,
+                                             const std::string& pass,
+                                             const std::string& option) {
   const std::string key = yosys.string() + "\n" + pass;
-  auto it = m_ownerTableSupport.find(key);
-  if (it != m_ownerTableSupport.end()) return it->second;
-  std::ostringstream help;
-  const bool ran =
-      FileUtils::ExecuteSystemCommand(yosys.string(),
-                                      {"-Q", "-p", "plugin -i ql-qlf; help " + pass},
-                                      &help, 60000)
-          .code == 0;
-  const bool supported = ran && help.str().find("-owner_table") != std::string::npos;
-  if (!supported) {
-    WarningMessage(yosys.string() + ": " + pass +
-                   " has no -owner_table (an older synthesis plugin), so synthesis "
-                   "writes no owner table.");
+  auto it = m_synthPassHelp.find(key);
+  if (it == m_synthPassHelp.end()) {
+    std::ostringstream help;
+    const bool ran =
+        FileUtils::ExecuteSystemCommand(yosys.string(),
+                                        {"-Q", "-p", "plugin -i ql-qlf; help " + pass},
+                                        &help, 60000)
+            .code == 0;
+    it = m_synthPassHelp.emplace(key, ran ? help.str() : std::string()).first;
+    if (it->second.find("-owner_table") == std::string::npos) {
+      WarningMessage(yosys.string() + ": " + pass +
+                     " has no -owner_table (an older synthesis plugin), so synthesis "
+                     "writes no owner table.");
+    }
   }
-  m_ownerTableSupport[key] = supported;
-  return supported;
+  return it->second.find(option) != std::string::npos;
 }
 
 // [aurora2#1725 review F1] Once per compiler instance, not once per stage: all three
@@ -13716,8 +13717,15 @@ std::unordered_map<int, CommandWrapperPtr> CompilerOpenFPGA_ql::getSynthesisComm
     }
   }
   if (options_with_blif &&
-      SynthPassHasOwnerTable(yosys_executable_path, synth_pass_name)) {
+      SynthPassHasOption(yosys_executable_path, synth_pass_name, "-owner_table")) {
     yosys_options += " -owner_table " + FloorplanningPrefix() + "_atomsets.json";
+    if (SynthPassHasOption(yosys_executable_path, synth_pass_name, "-owner_cut")) {
+      yosys_options += " -owner_cut";
+    } else {
+      WarningMessage(yosys_executable_path.string() + ": " + synth_pass_name +
+                     " has no -owner_cut (an older synthesis plugin), so a LUT can hold "
+                     "the logic of two instances and the owner table can name the wrong one.");
+    }
     if (m_useVerific && m_projManager->synthesisTool() != Synplify) {
       yosys_options += " -owner_front_end verific";
     }
