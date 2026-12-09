@@ -70,6 +70,13 @@ std::vector<std::string> splitList(const std::string& word)
     return items;
 }
 
+constexpr std::string_view kUtf8Bom = "\xEF\xBB\xBF";
+
+void dropUtf8Bom(std::string& line)
+{
+    if (line.compare(0, kUtf8Bom.size(), kUtf8Bom) == 0) line.erase(0, kUtf8Bom.size());
+}
+
 }  // namespace
 
 std::optional<SetRegionCommand> QdcSerializer::parseSetRegion(const std::string& line)
@@ -373,7 +380,7 @@ bool QdcSerializer::isVersion2(const std::filesystem::path& filePath)
     std::ifstream stream(filePath);
     std::string line;
     for (bool first = true; std::getline(stream, line); first = false) {
-        if (first && FOEDAG::StringUtils::startsWith(line, "\xEF\xBB\xBF")) line.erase(0, 3);
+        if (first) dropUtf8Bom(line);
         std::string text = line;
         FOEDAG::StringUtils::trim(text);
         if (!text.empty()) return isVersion2Line(text);
@@ -389,7 +396,7 @@ std::optional<std::string> QdcSerializer::versionLineOfALegacyFile(const std::fi
     for (int number = 1; std::getline(stream, line); ++number) {
         std::string text = line;
         FOEDAG::StringUtils::trim(text);
-        if (number == 1 && FOEDAG::StringUtils::startsWith(text, "\xEF\xBB\xBF")) text.erase(0, 3);
+        if (number == 1) dropUtf8Bom(text);
         if (text.empty() || text[0] != '#') continue;
         std::string rest = text.substr(1);
         FOEDAG::StringUtils::trim(rest);
