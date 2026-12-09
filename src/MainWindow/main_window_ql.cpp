@@ -26,6 +26,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <QTimer>
 #include <QtWidgets>
 #include <fstream>
+#include <sstream>
 
 #include "Compiler/Compiler.h"
 #include "Compiler/CompilerOpenFPGA_ql.h"
@@ -80,12 +81,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "WidgetFactory.h"
 #include "foedag_version.h"
 #include "Compiler/QLSettingsManager.h"
+#include <QDateTime>
 
-#include "FloorPlanning/AtomSets.h"
 #include "FloorPlanning/FloorPlanningWidget.h"
-#include "FloorPlanning/FloorplanningPaths.h"
-#include "FloorPlanning/RtlInstanceModel.h"
-#include "FloorPlanning/Partition.h"
+#include "FloorPlanning/SynthResourceExtractor.h"
+#include "FloorPlanning/v2/AtomSets.h"
+#include "FloorPlanning/v2/FloorPlanningWidget.h"
+#include "FloorPlanning/v2/FloorplanningPaths.h"
+#include "FloorPlanning/v2/RtlInstanceModel.h"
+#include "FloorPlanning/v2/Partition.h"
+#include "FloorPlanning/v2/QdcSerializer.h"
 #include "nlohmann_json/json.hpp"
 
 using namespace FOEDAG;
@@ -158,6 +163,7 @@ MainWindow::MainWindow(Session* session)
     : m_session(session), m_settings("settings", QSettings::IniFormat) {
   /* Window settings */
   m_compiler = session->GetCompiler();
+  if (m_compiler) m_compiler->setTaskStartHook([this]() { checkQdcFile(); });
   m_interpreter = session->TclInterp();
 
   m_showWelcomePage = m_settings.value(SHOW_WELCOMEPAGE_KEY, true).toBool();
@@ -265,6 +271,7 @@ MainWindow::MainWindow(Session* session)
 
   QObject::connect(QLSettingsManager::getInstance(), &QLSettingsManager::settingsChanged, this, [this](){
     m_compiler->invalidateTaskStatuses();
+    rememberQdcFile();
   });
   QObject::connect(DesignFileWatcher::Instance(), &DesignFileWatcher::designFilesChanged, this, [this](){
     m_compiler->invalidateTaskStatuses();
@@ -305,7 +312,8 @@ void MainWindow::ProgressVisible(bool visible) {
 
 void MainWindow::closeEvent(QCloseEvent* event) {
   if (confirmExitProgram() &&
-      (!m_floorPlanningWidget || m_floorPlanningWidget->confirmClose())) {
+      (!m_floorPlanningWidget || m_floorPlanningWidget->confirmClose()) &&
+      (!m_floorPlanningLegacyWidget || m_floorPlanningLegacyWidget->confirmClose())) {
     if (m_floorPlanningWidget) {
       // [aurora2#1725] Destroy the panel here and now rather than close()ing it. close()
       // goes through the closed() handler, which disposes of the widget with deleteLater();
@@ -314,10 +322,11 @@ void MainWindow::closeEvent(QCloseEvent* event) {
       // that deferred delete is only serviced from an atexit handler, by which point Qt's
       // GUI state is half torn down and destroying a widget segfaults. Nothing here is
       // running inside the panel's own code, so deleting it outright is safe.
-      fp::FloorPlanningWidget* floorPlanningWidget = m_floorPlanningWidget;
+      fp_v2::FloorPlanningWidget* floorPlanningWidget = m_floorPlanningWidget;
       m_floorPlanningWidget = nullptr;
       delete floorPlanningWidget;
     }
+    closeFloorPlanningLegacy(/*deleteNow*/true);
     forceStopCompilation();
     event->accept();
   } else {
@@ -328,6 +337,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 void MainWindow::ScriptFinished() {
   ProgressVisible(false);
   DesignFileWatcher::Instance()->updateDesignFileWatchers(m_projectManager);
+  rememberQdcFile();
   saveSettings();
 }
 
@@ -402,6 +412,9 @@ bool MainWindow::closeProject(bool force, bool skipWelcomePage) {
     if (!force && m_floorPlanningWidget && !m_floorPlanningWidget->confirmClose()) {
       return false;
     }
+    if (!force && m_floorPlanningLegacyWidget && !m_floorPlanningLegacyWidget->confirmClose()) {
+      return false;
+    }
 
     TaskStatusWatcher::Instance()->reset();
     GlobalSession->CmdLine()->Clear();
@@ -416,6 +429,7 @@ bool MainWindow::closeProject(bool force, bool skipWelcomePage) {
       floorPlanningAction->setChecked(false);
       floorPlanningActionTriggered();
     }
+    closeFloorPlanningLegacy();
     Project::Instance()->InitProject();
     newProjdialog->Reset();
     CloseOpenedTabs();
@@ -1182,7 +1196,14 @@ void MainWindow::createActions() {
   connect(ipConfiguratorAction, &QAction::triggered, this,
           &MainWindow::ipConfiguratorActionTriggered);
 
-  floorPlanningAction = new QAction(tr("Floorplanning"), this);
+  floorPlanningLegacyAction = new QAction(tr("Floorplanning"), this);
+  floorPlanningLegacyAction->setObjectName("actionFloorplanning");
+  floorPlanningLegacyAction->setCheckable(true);
+  connect(floorPlanningLegacyAction, &QAction::triggered, this,
+          &MainWindow::floorPlanningLegacyActionTriggered);
+
+  floorPlanningAction = new QAction(tr("Floorplanning v2 (experimental)"), this);
+  floorPlanningAction->setObjectName("actionFloorplanningV2");
   floorPlanningAction->setCheckable(true);
   connect(floorPlanningAction, &QAction::triggered, this,
           &MainWindow::floorPlanningActionTriggered);
@@ -2083,6 +2104,7 @@ void MainWindow::ReShowWindow(QString strProject) {
 
   // Update watcher files on newly created project
   DesignFileWatcher::Instance()->updateDesignFileWatchers(m_projectManager);
+  rememberQdcFile();
 }
 
 void MainWindow::clearDockWidgets() {
@@ -2412,11 +2434,11 @@ bool MainWindow::loadFloorPlanningData(QString& error)
   // instance owns and their cell types. Required: without it the tree and every resource
   // figure would be empty, so the panel refuses to open instead. Read the same way as the
   // batch checker reads it (REQ-004). Set before loadNetList()/build() below, which use it.
-  fp::OwnerTable table;
+  fp_v2::OwnerTable table;
   {
     std::string tableError;
-    if (!fp::loadOwnerTable(
-            fp::floorplanningArtifactOrBare(compiler->ProjManager()->projectPath(),
+    if (!fp_v2::loadOwnerTable(
+            fp_v2::floorplanningArtifactOrBare(compiler->ProjManager()->projectPath(),
                                             compiler->ProjManager()->projectName(),
                                             "atomsets.json"),
             table, tableError)) {
@@ -2424,21 +2446,21 @@ bool MainWindow::loadFloorPlanningData(QString& error)
       return false;
     }
   }
-  fp::RtlInstanceModel rtlModel;
+  fp_v2::RtlInstanceModel rtlModel;
   rtlModel.load(table);
 
   // [aurora2#1725 stage P4] Merge the verdicts, written by RunValidateInstances() after
   // synthesis. Optional: without them every instance stays "unknown". A malformed file is
   // reported but does not stop the user floorplanning.
   std::filesystem::path validationJsonPath =
-      fp::floorplanningArtifact(compiler->ProjManager()->projectPath(),
+      fp_v2::floorplanningArtifact(compiler->ProjManager()->projectPath(),
                                 compiler->ProjManager()->projectName(), "validation.json");
   if (!rtlModel.mergeVerdicts(validationJsonPath) &&
       std::filesystem::exists(validationJsonPath)) {
     compiler->Message("Floor Planning: " + rtlModel.error());
   }
 
-  m_floorPlanningWidget->setAtomsPerTile(fp::FloorplanContext::kDefaultAtomsPerTile);
+  m_floorPlanningWidget->setAtomsPerTile(fp_v2::FloorplanContext::kDefaultAtomsPerTile);
   m_floorPlanningWidget->context().netlistSha256 = table.netlistSha256;
   m_floorPlanningWidget->context().top = table.top;
   m_floorPlanningWidget->context().mergedAtomOwners = table.mergedAtomOwners;
@@ -2456,10 +2478,10 @@ bool MainWindow::loadFloorPlanningData(QString& error)
   //
   // Cleared up front rather than only on success, so a missing or unreadable
   // design_resources.json does not keep the figures loaded earlier into this panel.
-  m_floorPlanningWidget->setDesignResources(fp::DesignResources{});
+  m_floorPlanningWidget->setDesignResources(fp_v2::DesignResources{});
 
   std::filesystem::path designResourcesPath =
-      fp::floorplanningArtifact(compiler->ProjManager()->projectPath(),
+      fp_v2::floorplanningArtifact(compiler->ProjManager()->projectPath(),
                                 compiler->ProjManager()->projectName(), "design_resources.json");
   if (FileUtils::FileExists(designResourcesPath)) {
     std::ifstream designResourcesStream(designResourcesPath);
@@ -2472,7 +2494,7 @@ bool MainWindow::loadFloorPlanningData(QString& error)
     }
     if (parsedOk && designResourcesDoc.contains("tier") &&
         designResourcesDoc["tier"].is_number_integer()) {
-      fp::DesignResources resources;
+      fp_v2::DesignResources resources;
       resources.tier = designResourcesDoc["tier"].get<int>();
       if (designResourcesDoc.contains("tier_name") &&
           designResourcesDoc["tier_name"].is_string()) {
@@ -2486,7 +2508,7 @@ bool MainWindow::loadFloorPlanningData(QString& error)
           if (!entry.is_object()) continue;
           // Read what the tier actually provides and leave the rest at 0: only tier 2
           // has clb_actual.
-          fp::DesignResourceEntry resourceEntry;
+          fp_v2::DesignResourceEntry resourceEntry;
           auto readInt = [&entry](const char* key, int& target) {
             if (entry.contains(key) && entry[key].is_number_integer()) {
               target = entry[key].get<int>();
@@ -2512,10 +2534,10 @@ bool MainWindow::loadFloorPlanningData(QString& error)
 
   // [aurora2#1725 stage P4] Hand the verdicts to the trees before loadNetList(), which is
   // what builds them: build() grades each row as it goes.
-  std::map<std::string, fp::InstanceVerdict> verdicts;
-  for (const fp::RtlInstance& instance : rtlModel.instances()) {
+  std::map<std::string, fp_v2::InstanceVerdict> verdicts;
+  for (const fp_v2::RtlInstance& instance : rtlModel.instances()) {
     verdicts[instance.path] =
-        fp::InstanceVerdict{instance.status, instance.statusReason, instance.notes};
+        fp_v2::InstanceVerdict{instance.status, instance.statusReason, instance.notes};
   }
   m_floorPlanningWidget->setInstanceVerdicts(std::move(verdicts));
 
@@ -2523,15 +2545,15 @@ bool MainWindow::loadFloorPlanningData(QString& error)
   // constraint-compliance stage, so it appears after place and is refreshed by the same
   // reload path as everything else here; absent before then, which leaves every row without
   // a status icon rather than with a wrong one.
-  m_floorPlanningWidget->setPlacementVerdicts(fp::loadPlacementVerdicts(
-      fp::floorplanningArtifact(compiler->ProjManager()->projectPath(),
+  m_floorPlanningWidget->setPlacementVerdicts(fp_v2::loadPlacementVerdicts(
+      fp_v2::floorplanningArtifact(compiler->ProjManager()->projectPath(),
                                 compiler->ProjManager()->projectName(), "placement.json")));
 
   // [aurora2#1725] Every instance of the tree, deleted ones included: they are shown greyed
   // out and unselectable rather than dropped, because an instance that silently vanishes
   // from the tree is indistinguishable from a mistyped hierarchy path.
-  fp::NaturalStringSet paths;
-  for (const fp::RtlInstance& instance : rtlModel.instances()) {
+  fp_v2::NaturalStringSet paths;
+  for (const fp_v2::RtlInstance& instance : rtlModel.instances()) {
     paths.insert(instance.path);
   }
   // [aurora2#1725 stage P1] Root the tree at the top module. Before loadNetList(), which is
@@ -2563,11 +2585,11 @@ void MainWindow::refreshFloorPlanningData()
   // Only ask when there is genuinely newer data to load: a re-synthesised netlist, or
   // better resource figures for the same one (tier 1 after a synthesis, tier 2 after a
   // placement). Another compile that produced nothing newer is not worth interrupting for.
-  const fp::FloorplanContext& loaded = m_floorPlanningWidget->context();
+  const fp_v2::FloorplanContext& loaded = m_floorPlanningWidget->context();
   int diskTier = 0;
   {
     std::filesystem::path path =
-        fp::floorplanningArtifact(compiler->ProjManager()->projectPath(),
+        fp_v2::floorplanningArtifact(compiler->ProjManager()->projectPath(),
                                 compiler->ProjManager()->projectName(), "design_resources.json");
     if (FileUtils::FileExists(path)) {
       std::ifstream stream(path);
@@ -2582,11 +2604,11 @@ void MainWindow::refreshFloorPlanningData()
       }
     }
   }
-  const std::string diskSha256 = fp::readNetlistSha256(
-      fp::floorplanningArtifactOrBare(compiler->ProjManager()->projectPath(),
+  const std::string diskSha256 = fp_v2::readNetlistSha256(
+      fp_v2::floorplanningArtifactOrBare(compiler->ProjManager()->projectPath(),
                                       compiler->ProjManager()->projectName(), "atomsets.json"));
   const bool netlistChanged = (diskSha256 != loaded.netlistSha256);
-  if (!fp::floorplanReloadNeeded(loaded.designResources.tier, loaded.netlistSha256, diskTier,
+  if (!fp_v2::floorplanReloadNeeded(loaded.designResources.tier, loaded.netlistSha256, diskTier,
                                  diskSha256)) {
     return;
   }
@@ -2649,6 +2671,349 @@ void MainWindow::refreshFloorPlanningData()
   }
 }
 
+std::filesystem::path MainWindow::backUpQdc(const std::filesystem::path& qdc,
+                                            bool fileIsVersion2)
+{
+  std::error_code ec;
+  const std::string stem = qdc.string() + (fileIsVersion2 ? ".v2." : ".v1.") +
+                           QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss").toStdString();
+  std::filesystem::path backup = stem + ".bak";
+  for (int n = 1; std::filesystem::exists(backup, ec); ++n) {
+    backup = stem + "-" + std::to_string(n) + ".bak";
+  }
+  if (!std::filesystem::copy_file(qdc, backup, ec)) {
+    QMessageBox::critical(this, "Floor Planning cannot be started.",
+                          QString("%1 was written by %2, and backing it up to %3 failed: %4")
+                              .arg(QString::fromStdString(qdc.string()),
+                                   fileIsVersion2 ? "Floorplanning v2" : "the legacy Floorplanning",
+                                   QString::fromStdString(backup.string()),
+                                   QString::fromStdString(ec.message())));
+    return {};
+  }
+  return backup;
+}
+
+// Synthesis follows the .qdc version, so a panel asking for its synthesis mode first makes the
+// .qdc its own version. set_region names mean different things in the two versions, so they go.
+bool MainWindow::rewriteQdcForPanel(bool panelIsVersion2)
+{
+  const std::filesystem::path qdc =
+      std::filesystem::path(StringUtils::replaceAll(
+                                QLSettingsManager::getInstance()->settings_json_filepath.string(),
+                                ".json", ".qdc"))
+          .lexically_normal();
+  const std::string header{fp_v2::QdcSerializer::kVersionHeader};
+  std::error_code ec;
+  const bool empty = !std::filesystem::exists(qdc, ec) || std::filesystem::file_size(qdc, ec) == 0;
+  const bool fileIsVersion2 = !empty && fp_v2::QdcSerializer::isVersion2(qdc);
+  if (fileIsVersion2 == panelIsVersion2) return true;
+
+  std::filesystem::path backup;
+  std::vector<std::string> kept;
+  if (!empty) {
+    backup = backUpQdc(qdc, fileIsVersion2);
+    if (backup.empty()) return false;
+    // Whole commands, so a set_region continued over several lines goes as a whole.
+    for (const std::string& command : fp_v2::QdcSerializer::readCommands(qdc)) {
+      if (fp_v2::QdcSerializer::isVersion2Line(command)) continue;
+      if (fp_v2::QdcSerializer::isSetRegionCommand(command)) continue;
+      kept.push_back(command);
+    }
+  }
+  std::ofstream out(qdc, std::ios::trunc);
+  if (panelIsVersion2) out << header << "\n";
+  for (const std::string& line : kept) out << line << "\n";
+  out.close();
+  if (!out) {
+    QMessageBox::critical(this, "Floor Planning cannot be started.",
+                          QString("Writing %1 failed.").arg(QString::fromStdString(qdc.string())));
+    return false;
+  }
+  // The synthesis that follows covers the change; the watcher must not start a compile step.
+  rememberQdcFile();
+  if (empty) return true;
+
+  // The panel's synthesis request already said so; a second modal here would stack on it.
+  m_compiler->WarningMessage(
+      qdc.filename().string() + " was written by " +
+      (fileIsVersion2 ? "Floorplanning v2" : "the legacy Floorplanning") + ". It is now a " +
+      (panelIsVersion2 ? "Floorplanning v2" : "legacy Floorplanning") +
+      " file, without its set_region commands. The original is backed up as " + backup.string() +
+      ".");
+  return true;
+}
+
+bool MainWindow::backUpQdcOfOtherVersion(bool panelIsVersion2)
+{
+  const std::filesystem::path qdc =
+      std::filesystem::path(StringUtils::replaceAll(
+                                QLSettingsManager::getInstance()->settings_json_filepath.string(),
+                                ".json", ".qdc"))
+          .lexically_normal();
+  std::error_code ec;
+  if (!std::filesystem::exists(qdc, ec) || std::filesystem::file_size(qdc, ec) == 0) {
+    return true;
+  }
+  const bool fileIsVersion2 = fp_v2::QdcSerializer::isVersion2(qdc);
+  if (fileIsVersion2 == panelIsVersion2) {
+    return true;
+  }
+
+  const std::filesystem::path backup = backUpQdc(qdc, fileIsVersion2);
+  if (backup.empty()) return false;
+
+  QMessageBox warning(
+      QMessageBox::Warning, "Floorplanning",
+      QString("%1 was written by %2.\n\n"
+              "This panel loads what it can read from it. Saving rewrites the file "
+              "in the %3 format.\n\n"
+              "The original is backed up as %4.")
+          .arg(QString::fromStdString(qdc.filename().string()),
+               fileIsVersion2 ? "Floorplanning v2" : "the legacy Floorplanning",
+               panelIsVersion2 ? "Floorplanning v2" : "legacy Floorplanning",
+               QString::fromStdString(backup.string())),
+      QMessageBox::Ok, this);
+  warning.setObjectName("floorplanningQdcVersionWarning");
+  warning.exec();
+  return true;
+}
+
+void MainWindow::closeFloorPlanningLegacy(bool deleteNow)
+{
+  if (m_floorPlanningLegacyVpr) {
+    m_floorPlanningLegacyVpr->disconnect();
+    m_floorPlanningLegacyVpr->kill();
+    m_floorPlanningLegacyVpr->waitForFinished();
+    m_floorPlanningLegacyVpr->deleteLater();
+    m_floorPlanningLegacyVpr = nullptr;
+  }
+  if (m_floorPlanningLegacyWidget) {
+    fp::FloorPlanningWidget* floorPlanningWidget = m_floorPlanningLegacyWidget;
+    m_floorPlanningLegacyWidget = nullptr;
+    floorPlanningWidget->disconnect(this);
+    // On application exit the event loop never runs again, so a deferred delete would
+    // only happen during teardown (see closeEvent).
+    if (deleteNow) {
+      delete floorPlanningWidget;
+    } else {
+      floorPlanningWidget->hide();
+      floorPlanningWidget->deleteLater();
+    }
+  }
+  QSignalBlocker sblocker(floorPlanningLegacyAction);
+  floorPlanningLegacyAction->setChecked(false);
+}
+
+void MainWindow::floorPlanningLegacyActionTriggered()
+{
+  auto cleanFloorPlanningUI = [this]() {
+      closeFloorPlanningLegacy();
+  };
+
+  if (floorPlanningLegacyAction->isChecked()) {
+    if (refuseWhilePanelOpen(m_floorPlanningWidget, "Floorplanning", "Floorplanning v2")) {
+      cleanFloorPlanningUI();
+      return;
+    }
+
+    CompilerOpenFPGA_ql* compiler = static_cast<CompilerOpenFPGA_ql*>(m_compiler);
+    std::filesystem::path postSynthBlifFilePath = compiler->getPostSynthBlifFilePath();
+    if (FileUtils::FileExists(postSynthBlifFilePath) &&
+        compiler->ownerTableState() == CompilerOpenFPGA_ql::OwnerTableState::Written) {
+      QString text = "The last synthesis ran in floorplanning mode for Floorplanning v2. "
+                     "It names cells in a way the legacy Floorplanning tool cannot use.\n\n"
+                     "Re-run synthesis in standard mode?";
+      const std::filesystem::path qdc = QLSettingsManager::getInstance()->getQDCFilePath();
+      if (!qdc.empty() && FileUtils::FileExists(qdc) && fp_v2::QdcSerializer::isVersion2(qdc)) {
+        text += " The QDC file is a Floorplanning v2 file, so it is first backed up and "
+                "rewritten as a legacy file, without its set_region commands.";
+      }
+      QMessageBox box(QMessageBox::Information, "Floorplanning needs a new synthesis", text,
+                      QMessageBox::Cancel, this);
+      box.setObjectName("floorplanningLegacySynthesisRequest");
+      QPushButton* rerun = box.addButton("Re-run Synthesis", QMessageBox::AcceptRole);
+      box.setDefaultButton(rerun);
+      box.exec();
+      cleanFloorPlanningUI();
+      if (box.clickedButton() != rerun) return;
+      if (m_taskManager->currentTask()) {
+        QMessageBox::information(this, "Floorplanning",
+                                 "A task is running. Wait for it to finish, "
+                                 "then open Floorplanning again.");
+        return;
+      }
+      if (!rewriteQdcForPanel(/*panelIsVersion2*/false)) return;
+      m_taskManager->startTask(SYNTHESIS);
+      return;
+    }
+    if (FileUtils::FileExists(postSynthBlifFilePath)) {
+
+      std::shared_ptr<VprArchitectureFileProfider> archFileProviderPtr = std::make_shared<VprArchitectureFileProfider>(compiler);
+      if(archFileProviderPtr->get().empty()) {
+        QMessageBox::critical(this, "Floor Planning cannot be started.", "Cannot proceed without VPR Architecture file.");
+        cleanFloorPlanningUI();
+        return;
+      }
+
+      // device_layout.json (QLDeviceLayoutInfo) is the only source of
+      // floorplanning geometry now. Anything wrong with its contents is
+      // reported by DeviceGridDescriptor below, which names the key it could
+      // not read.
+      const std::filesystem::path deviceLayoutFile =
+          QLDeviceLayoutInfo::deviceLayoutJSONPath();
+      QLDeviceManager* device_manager = QLDeviceManager::getInstance();
+      const QLDeviceTarget current_device = device_manager->getCurrentDeviceTarget();
+      const QLDeviceLayoutSettings layout_settings =
+          device_manager->deviceLayoutSettings(current_device);
+      const bool deferred = QLDeviceLayoutInfo::layoutIsResolvedDuringPacking(
+          layout_settings, current_device);
+
+      // For AUTO/RESOURCES, the file existing is not enough on its own: it
+      // only ever gets removed the next time refresh() runs (a device
+      // reselect, or Packing itself), so one left over from an earlier,
+      // now-invalidated Packing run would otherwise be read as current. The
+      // Packing task's own status is what actually says whether this run's
+      // geometry is still good.
+      Task* packingTask = compiler->GetTaskManager()
+                              ? compiler->GetTaskManager()->task(PACKING)
+                              : nullptr;
+      const bool packingIsGreen =
+          (packingTask != nullptr) && (packingTask->status() == TaskStatus::Success);
+
+      if (!FileUtils::FileExists(deviceLayoutFile) || (deferred && !packingIsGreen)) {
+        const QString message =
+            deferred
+                ? QString("This device uses AUTO/RESOURCES layout sizing, so its fabric "
+                          "geometry is only known after Packing succeeds. Run Packing "
+                          "first, then start Floor Planning again.")
+                : QString("device_layout.json not found: %1")
+                      .arg(QString::fromStdString(deviceLayoutFile.string()));
+        QMessageBox::critical(this, "Floor Planning cannot be started.", message);
+        cleanFloorPlanningUI();
+        return;
+      }
+      fp::DeviceGridDescriptorPtr descriptor = std::make_shared<fp::DeviceGridDescriptor>(deviceLayoutFile);
+
+      if (descriptor->hasError()) {
+        QMessageBox::critical(this, "Floor Planning cannot be started.", descriptor->error());
+        cleanFloorPlanningUI();
+        return;
+      }
+
+      if (!backUpQdcOfOtherVersion(/*panelIsVersion2*/false)) {
+        cleanFloorPlanningUI();
+        return;
+      }
+
+      if (!m_floorPlanningLegacyWidget) {
+        m_floorPlanningLegacyWidget = new fp::FloorPlanningWidget(compiler->ProjManager()->getProjectName());
+        m_floorPlanningLegacyWidget->setObjectName("floorPlanningLegacyWindow");
+
+        connect(m_floorPlanningLegacyWidget, &fp::FloorPlanningWidget::closed, this, [cleanFloorPlanningUI]{
+          cleanFloorPlanningUI();
+        });
+        connect(m_floorPlanningLegacyWidget, &fp::FloorPlanningWidget::qdcFileSaved, this, [this, compiler](){
+          compiler->onQdcFileSaved();
+          rememberQdcFile();
+          updateSourceTree();
+        });
+      
+        m_floorPlanningLegacyWidget->setDeviceGridDescriptor(descriptor);
+
+        // vpr proc
+        QString vpr_program = "vpr";
+        QList<QString> args;
+        args.append(QString::fromStdString(archFileProviderPtr->get().string()));
+        args.append(QString::fromStdString(postSynthBlifFilePath.string()));
+        args.append("--circuit_format");
+        args.append("eblif");
+        args.append("--timing_analysis");
+        args.append("off");
+        args.append("--show_arch_resources");
+
+        QProcess* process = new QProcess;
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert("QT_QPA_PLATFORM",
+                   QString::fromStdString(Compiler::getQtPlatformPluginFor(
+                       Compiler::IsVprGuiCommand(args.join(" ").toStdString()))));
+        process->setProcessEnvironment(env);
+        const std::filesystem::path projectPath = compiler->ProjManager()->projectPath();
+        // Not current_path(): the settings and .qdc paths can be relative to Aurora's own.
+        process->setWorkingDirectory(QString::fromStdString(projectPath.string()));
+        m_floorPlanningLegacyVpr = process;
+        process->start(vpr_program, args);
+        //qDebug() << "run" << vpr_program << args.join(" ");
+
+        // non-blocking: once the command executes, use the result and update the device_data structure to store the layout details:
+        QObject::connect(process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this, [this, process, projectPath, cleanFloorPlanningUI, archFileProviderPtr](int exitCode) {
+          //QDebug() << "vpr netlist dump proc finished" << exitCode;
+          if (exitCode == 0) {
+            if (m_floorPlanningLegacyWidget) {
+              fp::SynthResourceExtractor resourceExtractor;
+              std::filesystem::path vprEchoBlifFilePath(projectPath / "atom_netlist.cleaned.echo.blif");
+              resourceExtractor.loadAtomNamesFromBlifFile(vprEchoBlifFilePath);
+              if (!resourceExtractor.elements().empty()) {
+                m_floorPlanningLegacyWidget->loadNetList(resourceExtractor.elements());
+                // QLSettingsManager::getInstance()->getQDCFilePath() returns empty if file doesn't exists, that's why we cannot use it,
+                // so we construct path based on json settings location file.
+                std::filesystem::path qdcFilePath = StringUtils::replaceAll(QLSettingsManager::getInstance()->settings_json_filepath.string(), ".json", ".qdc"); 
+      
+                m_floorPlanningLegacyWidget->setQdcFilePath(qdcFilePath, /*load*/true);
+              } else {
+                QMessageBox::critical(this, "Floor Planning cannot be started.", QString("Net list elements are empty. Something wrong with %1?").arg(QString::fromStdString(vprEchoBlifFilePath.string())));
+                cleanFloorPlanningUI();
+              }
+            } else {
+              // normally never shouldn't go here
+              QMessageBox::critical(this, "Floor Planning cannot be started.", QString("Unknown error"));
+              cleanFloorPlanningUI();
+            }
+          } else {
+            QMessageBox::critical(this, "Floor Planning cannot be started.", "VPR cannot dump netlist file");
+            cleanFloorPlanningUI();
+          }
+          if (m_floorPlanningLegacyVpr == process) {
+            m_floorPlanningLegacyVpr = nullptr;
+          }
+          process->deleteLater();
+        });
+      }
+      
+      m_floorPlanningLegacyWidget->show();
+    } else {
+      QMessageBox::critical(this, "Floor Planning cannot be started.", 
+        QString("%1 file is missing.\nPlease run SYNTHESIS task first and then activate Floor Planning again.")
+        .arg(QString::fromStdString(postSynthBlifFilePath.string())));
+      cleanFloorPlanningUI();
+    }
+  } else {
+    if (m_floorPlanningLegacyWidget) {
+      if (!m_floorPlanningLegacyWidget->confirmClose()) {
+        QSignalBlocker sblocker(floorPlanningLegacyAction);
+        floorPlanningLegacyAction->setChecked(true);
+        return;
+      }
+      cleanFloorPlanningUI();
+    }
+  }
+}
+
+// One floorplanning panel at a time, and only closing it frees the other (REQ-004).
+bool MainWindow::refuseWhilePanelOpen(QWidget* openPanel, const QString& title,
+                                      const QString& openPanelName) {
+  if (!openPanel) return false;
+  QMessageBox box(QMessageBox::Information, title,
+                  openPanelName + " is open. Close it first: only one floorplanning panel "
+                                  "can be open at a time.",
+                  QMessageBox::Ok, this);
+  box.setObjectName("floorplanningOtherPanelOpen");
+  box.exec();
+  openPanel->raise();
+  openPanel->activateWindow();
+  return true;
+}
+
+
 void MainWindow::floorPlanningActionTriggered()
 {
   auto cleanFloorPlanningUI = [this]() {
@@ -2663,6 +3028,21 @@ void MainWindow::floorPlanningActionTriggered()
   };
 
   if (floorPlanningAction->isChecked()) {
+    if (refuseWhilePanelOpen(m_floorPlanningLegacyWidget, "Floorplanning v2",
+                             "The legacy Floorplanning panel")) {
+      cleanFloorPlanningUI();
+      return;
+    }
+    if (!m_floorPlanningV2NoticeShown) {
+      m_floorPlanningV2NoticeShown = true;
+      QMessageBox notice(QMessageBox::Information, "Floorplanning v2",
+                         "Floorplanning v2 is experimental and may contain bugs.\n\n"
+                         "If it gives you problems, use the legacy tool instead: "
+                         "View > Floorplanning.",
+                         QMessageBox::Ok, this);
+      notice.setObjectName("floorplanningV2ExperimentalNotice");
+      notice.exec();
+    }
     CompilerOpenFPGA_ql* compiler = static_cast<CompilerOpenFPGA_ql*>(m_compiler);
 
     // [aurora2#1725] Floorplanning is a post-synthesis activity. Every figure the panel
@@ -2682,6 +3062,75 @@ void MainWindow::floorPlanningActionTriggered()
       return;
     }
 
+    QLDeviceManager* device_manager = QLDeviceManager::getInstance();
+    const QLDeviceTarget current_device = device_manager->getCurrentDeviceTarget();
+    const QLDeviceLayoutSettings layout_settings =
+        device_manager->deviceLayoutSettings(current_device);
+    const bool deferred = QLDeviceLayoutInfo::layoutIsResolvedDuringPacking(
+        layout_settings, current_device);
+
+    // [aurora2#3068] The panel needs the owner table, which only floorplanning
+    // synthesis writes.
+    using OwnerTableState = CompilerOpenFPGA_ql::OwnerTableState;
+    const OwnerTableState tableState = compiler->ownerTableState();
+    if (tableState == OwnerTableState::Unsupported) {
+      QMessageBox::critical(
+          this, "Floor Planning cannot be started.",
+          "This synthesis cannot write the owner table Floor Planning "
+          "needs: its synthesis plugin has no -owner_table, or the Yosys "
+          "script writes no BLIF (-blif).");
+      cleanFloorPlanningUI();
+      return;
+    }
+    if (tableState != OwnerTableState::Written) {
+      const bool standardMode = tableState == OwnerTableState::StandardMode;
+      const std::filesystem::path qdc =
+          QLSettingsManager::getInstance()->getQDCFilePath();
+      std::error_code ec;
+      const bool hasQdc = !qdc.empty() && std::filesystem::file_size(qdc, ec) > 0 && !ec;
+      QString text =
+          standardMode
+              ? QString("Floor Planning needs synthesis in floorplanning mode, which "
+                        "records the RTL instance that owns each cell. Synthesis ran "
+                        "in standard mode because %1.\n\n"
+                        "Re-run synthesis in floorplanning mode? It can use a few "
+                        "more LUTs. %2")
+                    .arg(hasQdc ? "the QDC file is a legacy (v1) file"
+                                : "the project has no QDC file",
+                         hasQdc ? "The QDC file is first backed up and rewritten as a "
+                                  "Floorplanning v2 file, without its set_region commands."
+                                : "A QDC file with the line \"# version 2.0\" is created "
+                                  "first, so synthesis keeps this mode.")
+              : "The QDC file is a Floorplanning v2 file, but the last synthesis "
+                "ran in standard mode, so it did not record the RTL instance that "
+                "owns each cell.\n\n"
+                "Re-run synthesis in floorplanning mode? It can use a few "
+                "more LUTs.";
+      if (deferred) {
+        text += "\n\nThis device is sized during Packing, so run Packing "
+                "too before opening Floor Planning again.";
+      }
+      QMessageBox box(QMessageBox::Information,
+                      "Floor Planning needs a new synthesis", text,
+                      QMessageBox::Cancel, this);
+      box.setObjectName("floorplanningSynthesisRequest");
+      QPushButton* rerun =
+          box.addButton("Re-run Synthesis", QMessageBox::AcceptRole);
+      box.setDefaultButton(rerun);
+      box.exec();
+      cleanFloorPlanningUI();
+      if (box.clickedButton() != rerun) return;
+      if (m_taskManager->currentTask()) {
+        QMessageBox::information(this, "Floor Planning",
+                                 "A task is running. Wait for it to finish, "
+                                 "then open Floor Planning again.");
+        return;
+      }
+      if (!rewriteQdcForPanel(/*panelIsVersion2*/true)) return;
+      m_taskManager->startTask(SYNTHESIS);
+      return;
+    }
+
     // [aurora2#1725 stage P7] Everything read from disk now lives in
     // loadFloorPlanningData(), called once the widget below exists, so the post-compile
     // refresh path runs exactly the same load.
@@ -2692,12 +3141,6 @@ void MainWindow::floorPlanningActionTriggered()
     // not read.
     const std::filesystem::path deviceLayoutFile =
         QLDeviceLayoutInfo::deviceLayoutJSONPath();
-    QLDeviceManager* device_manager = QLDeviceManager::getInstance();
-    const QLDeviceTarget current_device = device_manager->getCurrentDeviceTarget();
-    const QLDeviceLayoutSettings layout_settings =
-        device_manager->deviceLayoutSettings(current_device);
-    const bool deferred = QLDeviceLayoutInfo::layoutIsResolvedDuringPacking(
-        layout_settings, current_device);
 
     // For AUTO/RESOURCES, the file existing is not enough on its own: it
     // only ever gets removed the next time refresh() runs (a device
@@ -2725,10 +3168,15 @@ void MainWindow::floorPlanningActionTriggered()
     }
 
     // device descriptor
-    fp::DeviceGridDescriptorPtr descriptor = std::make_shared<fp::DeviceGridDescriptor>(deviceLayoutFile);
+    fp_v2::DeviceGridDescriptorPtr descriptor = std::make_shared<fp_v2::DeviceGridDescriptor>(deviceLayoutFile);
 
     if (descriptor->hasError()) {
       QMessageBox::critical(this, "Floor Planning cannot be started.", descriptor->error());
+      cleanFloorPlanningUI();
+      return;
+    }
+
+    if (!backUpQdcOfOtherVersion(/*panelIsVersion2*/true)) {
       cleanFloorPlanningUI();
       return;
     }
@@ -2742,26 +3190,27 @@ void MainWindow::floorPlanningActionTriggered()
     // create new floorplanning widget
     // Owned by the main window, but still a window of its own.
     m_floorPlanningWidget =
-        new fp::FloorPlanningWidget(compiler->ProjManager()->getProjectName(), this);
+        new fp_v2::FloorPlanningWidget(compiler->ProjManager()->getProjectName(), this);
     m_floorPlanningWidget->setWindowFlag(Qt::Window);
 
-    connect(m_floorPlanningWidget, &fp::FloorPlanningWidget::closed, this, [cleanFloorPlanningUI]{
+    connect(m_floorPlanningWidget, &fp_v2::FloorPlanningWidget::closed, this, [cleanFloorPlanningUI]{
       cleanFloorPlanningUI();
     });
-    connect(m_floorPlanningWidget, &fp::FloorPlanningWidget::qdcFileSaved, this, [this, compiler](){
+    connect(m_floorPlanningWidget, &fp_v2::FloorPlanningWidget::qdcFileSaved, this, [this, compiler](){
       compiler->onQdcFileSaved();
+      rememberQdcFile();
       updateSourceTree();
     });
 
     // [aurora2#1725] What the panel finds goes to the compiler log, alongside the rest of the
     // flow's output, rather than to the terminal where a GUI user never sees it.
-    connect(m_floorPlanningWidget, &fp::FloorPlanningWidget::logMessage, this,
+    connect(m_floorPlanningWidget, &fp_v2::FloorPlanningWidget::logMessage, this,
             [compiler](const QString& message){
       compiler->Message(message.toStdString());
     });
     // [aurora2#2377] Same destination, warning severity: for findings the user should
     // notice rather than merely have on record.
-    connect(m_floorPlanningWidget, &fp::FloorPlanningWidget::warningMessage, this,
+    connect(m_floorPlanningWidget, &fp_v2::FloorPlanningWidget::warningMessage, this,
             [compiler](const QString& message){
       compiler->WarningMessage(message.toStdString());
     });
@@ -2951,6 +3400,7 @@ void MainWindow::updateViewMenu() {
   viewMenu->clear();
   viewMenu->addAction(ipConfiguratorAction);
   viewMenu->addAction(pinAssignmentAction);
+  viewMenu->addAction(floorPlanningLegacyAction);
   viewMenu->addAction(floorPlanningAction);
   const QList<QDockWidget*> dockwidgets = findChildren<QDockWidget*>();
   if (!dockwidgets.empty()) {
@@ -2997,6 +3447,25 @@ void MainWindow::slotTabChanged(int index) {
                  m_projectManager->getProjectName(), m_projectInfo.name);
 }
 
+static std::string QdcFingerprint() {
+  const std::filesystem::path qdc = QLSettingsManager::getInstance()->getQDCFilePath();
+  if (qdc.empty() || !FileUtils::FileExists(qdc)) return {};
+  std::ifstream stream(qdc, std::ios::binary);
+  std::ostringstream content;
+  content << stream.rdbuf();
+  return qdc.string() + '\n' + content.str();
+}
+
+void MainWindow::rememberQdcFile() { m_qdcFingerprint = QdcFingerprint(); }
+
+// An edit made outside Aurora is handled before the next task, on this thread.
+void MainWindow::checkQdcFile() {
+  if (QdcFingerprint() == m_qdcFingerprint) return;
+  rememberQdcFile();
+  if (!m_compiler || !m_projectManager || m_projectManager->getDesignFiles().empty()) return;
+  static_cast<CompilerOpenFPGA_ql*>(m_compiler)->onQdcFileSaved();
+}
+
 void MainWindow::handleProjectOpened() {
   // this fires after openProject() has been fired
 
@@ -3007,6 +3476,7 @@ void MainWindow::handleProjectOpened() {
   updateSourceTree();
   // Update watcher files
   DesignFileWatcher::Instance()->updateDesignFileWatchers(m_projectManager);
+  rememberQdcFile();
 }
 
 void MainWindow::saveWelcomePageConfig() {

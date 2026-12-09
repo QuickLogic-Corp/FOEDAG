@@ -2299,6 +2299,7 @@ bool Compiler::RunBatch() {
 }
 
 void Compiler::start() {
+  if (m_taskStartHook) m_taskStartHook();
   if (m_tclInterpreterHandler) m_tclInterpreterHandler->notifyStart();
 }
 

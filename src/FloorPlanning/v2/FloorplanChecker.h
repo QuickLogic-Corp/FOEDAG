@@ -5,7 +5,7 @@
 #include <filesystem>
 #include <string>
 
-namespace fp {
+namespace fp_v2 {
 
 // [aurora2#1725 REQ-004] The .qdc validation the FloorPlanning panel performs, with no panel.
 // Batch compiles never construct the UI, so until now nothing checked whether the regions a
@@ -37,4 +37,4 @@ public:
                       std::string& error);
 };
 
-}  // namespace fp
+}  // namespace fp_v2

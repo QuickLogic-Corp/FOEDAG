@@ -9,7 +9,7 @@
 #include <sstream>
 #include <tuple>
 
-namespace fp {
+namespace fp_v2 {
 
 namespace {
 
@@ -211,4 +211,4 @@ std::string packOverflowNote()
            "region can pass the check and still be too small.";
 }
 
-}  // namespace fp
+}  // namespace fp_v2
