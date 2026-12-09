@@ -482,7 +482,10 @@ bool CompilerOpenFPGA_ql::faultAfterTool(const std::string& stage) const {
 
 void CompilerOpenFPGA_ql::AfterCompileTask(Action action, bool ok) {
   m_floorplanOutcome.reset();
-  if (action == Action::Synthesis) m_ownerTableRequested = false;
+  if (action == Action::Synthesis) {
+    m_ownerTableRequested = false;
+    m_standardSynthesisRequested = false;
+  }
   backend().taskFinished(ok);
   if (m_statusRefresh) {
     m_statusRefresh->taskFinished();
@@ -2943,6 +2946,7 @@ CompilerOpenFPGA_ql::OwnerTableState CompilerOpenFPGA_ql::ownerTableState() {
 }
 
 bool CompilerOpenFPGA_ql::UseFloorplanningSynthesisFlow() {
+  if (m_standardSynthesisRequested) return false;
   return m_ownerTableRequested || (QdcIsVersion2() && QdcHasSetRegion());
 }
 

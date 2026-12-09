@@ -2756,6 +2756,29 @@ void MainWindow::floorPlanningLegacyActionTriggered()
 
     CompilerOpenFPGA_ql* compiler = static_cast<CompilerOpenFPGA_ql*>(m_compiler);
     std::filesystem::path postSynthBlifFilePath = compiler->getPostSynthBlifFilePath();
+    if (FileUtils::FileExists(postSynthBlifFilePath) &&
+        compiler->ownerTableState() == CompilerOpenFPGA_ql::OwnerTableState::Written) {
+      QMessageBox box(QMessageBox::Information, "Floorplanning needs a new synthesis",
+                      "The last synthesis ran in floorplanning mode for Floorplanning v2. "
+                      "It names cells in a way the legacy Floorplanning tool cannot use.\n\n"
+                      "Re-run synthesis in standard mode?",
+                      QMessageBox::Cancel, this);
+      box.setObjectName("floorplanningLegacySynthesisRequest");
+      QPushButton* rerun = box.addButton("Re-run Synthesis", QMessageBox::AcceptRole);
+      box.setDefaultButton(rerun);
+      box.exec();
+      cleanFloorPlanningUI();
+      if (box.clickedButton() != rerun) return;
+      if (m_taskManager->currentTask()) {
+        QMessageBox::information(this, "Floorplanning",
+                                 "A task is running. Wait for it to finish, "
+                                 "then open Floorplanning again.");
+        return;
+      }
+      compiler->requestStandardSynthesis();
+      m_taskManager->startTask(SYNTHESIS);
+      return;
+    }
     if (FileUtils::FileExists(postSynthBlifFilePath)) {
 
       std::shared_ptr<VprArchitectureFileProfider> archFileProviderPtr = std::make_shared<VprArchitectureFileProfider>(compiler);
@@ -2985,9 +3008,9 @@ void MainWindow::floorPlanningActionTriggered()
                 "Re-run synthesis in floorplanning mode? It can use a few "
                 "more LUTs. This runs once: afterwards, synthesis follows "
                 "the QDC file."
-              : "The QDC file has a set_region, but synthesis ran before it "
-                "was added, so it did not record the RTL instance that owns "
-                "each cell.\n\n"
+              : "The QDC file has a set_region, but the last synthesis ran "
+                "in standard mode, so it did not record the RTL instance that "
+                "owns each cell.\n\n"
                 "Re-run synthesis in floorplanning mode? It can use a few "
                 "more LUTs.";
       if (deferred) {

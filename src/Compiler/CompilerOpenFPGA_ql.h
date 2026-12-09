@@ -329,7 +329,9 @@ class CompilerOpenFPGA_ql : public Compiler {
   void RefreshFloorplanningReports();
   // [aurora2#3068] The panel asks for one floorplanning synthesis, so it can open before the
   // .qdc has a set_region. The request ends with the next synthesis task.
-  void requestOwnerTable() { m_ownerTableRequested = true; }
+  void requestOwnerTable() { m_ownerTableRequested = true; m_standardSynthesisRequested = false; }
+  // The legacy panel needs atom names from standard synthesis, even when the .qdc is v2.
+  void requestStandardSynthesis() { m_standardSynthesisRequested = true; m_ownerTableRequested = false; }
   // [aurora2#3068] Why the panel has, or lacks, the owner table it needs.
   enum class OwnerTableState {
     Written,            // the last synthesis wrote it
@@ -767,6 +769,7 @@ private:
   // for the one synthesis the panel asked for; otherwise it is the legacy flow of 2026.3.
   bool UseFloorplanningSynthesisFlow();
   bool m_ownerTableRequested = false;
+  bool m_standardSynthesisRequested = false;
   // Whether the last synthesis ran in the other flow, so it must run again.
   bool IsSynthesisFlowChanged();
   void WarnSynthesisFlowChanged();
