@@ -1989,7 +1989,7 @@ TEST(QdcSerializer, SaveWritesTheVersionHeaderOnce)
     EXPECT_EQ(content.find(header, 1), std::string::npos);
 }
 
-TEST(QdcSerializer, OnlyTheFirstLineDecidesTheVersion)
+TEST(QdcSerializer, TheFirstNonBlankLineDecidesTheVersion)
 {
     EXPECT_TRUE(fp_v2::QdcSerializer::isVersion2(writeQdc("fp_ver_lf", "# version 2.0\nset_region i_a clb(2,4)\n")));
     EXPECT_TRUE(fp_v2::QdcSerializer::isVersion2(writeQdc("fp_ver_crlf", "# version 2.0\r\n")));
@@ -1997,8 +1997,47 @@ TEST(QdcSerializer, OnlyTheFirstLineDecidesTheVersion)
     EXPECT_FALSE(fp_v2::QdcSerializer::isVersion2(writeQdc("fp_ver_legacy", "set_region out[0] dsp(18,2)\n")));
     EXPECT_FALSE(fp_v2::QdcSerializer::isVersion2(writeQdc("fp_ver_second", "# rationale\n# version 2.0\n")));
     EXPECT_FALSE(fp_v2::QdcSerializer::isVersion2(writeQdc("fp_ver_extra", "# version 2.0 draft\n")));
+    EXPECT_TRUE(fp_v2::QdcSerializer::isVersion2(writeQdc("fp_ver_nospace", "#version 2.0\n")));
+    EXPECT_TRUE(fp_v2::QdcSerializer::isVersion2(writeQdc("fp_ver_case", "# Version 2\n")));
+    EXPECT_TRUE(fp_v2::QdcSerializer::isVersion2(writeQdc("fp_ver_spaces", "  #  version   2.0  \n")));
+    EXPECT_TRUE(fp_v2::QdcSerializer::isVersion2(writeQdc("fp_ver_blank_first", "\n\n# version 2.0\n")));
+    EXPECT_FALSE(fp_v2::QdcSerializer::isVersion2(writeQdc("fp_ver_21", "# version 2.1\n")));
+    EXPECT_FALSE(fp_v2::QdcSerializer::isVersion2(writeQdc("fp_ver_3", "# version 3\n")));
     EXPECT_FALSE(fp_v2::QdcSerializer::isVersion2(writeQdc("fp_ver_empty", "")));
     EXPECT_FALSE(fp_v2::QdcSerializer::isVersion2(std::filesystem::temp_directory_path() / "fp_ver_missing_no_such.qdc"));
+}
+
+TEST(QdcSerializer, ALegacyFileNamesItsNearMissVersionLine)
+{
+    using fp_v2::QdcSerializer;
+    EXPECT_EQ(QdcSerializer::versionLineOfALegacyFile(writeQdc("fp_near_nospace", "#version 2.0\n")),
+              std::nullopt);
+    EXPECT_EQ(QdcSerializer::versionLineOfALegacyFile(writeQdc("fp_near_21", "# Version 2.1\n")),
+              "line 1: # Version 2.1");
+    EXPECT_EQ(QdcSerializer::versionLineOfALegacyFile(
+                  writeQdc("fp_near_below", "# rationale\n# version 2.0\nset_region i_a clb(2,4)\n")),
+              "line 2: # version 2.0");
+    EXPECT_EQ(QdcSerializer::versionLineOfALegacyFile(writeQdc("fp_near_v2", "# version 2.0\n# version 2.0\n")),
+              std::nullopt);
+    EXPECT_EQ(QdcSerializer::versionLineOfALegacyFile(writeQdc("fp_near_legacy", "# versioning notes\nset_region out[0] dsp(18,2)\n")),
+              std::nullopt);
+    EXPECT_EQ(QdcSerializer::versionLineOfALegacyFile(std::filesystem::temp_directory_path() / "fp_near_missing.qdc"),
+              std::nullopt);
+}
+
+TEST(QdcSerializer, SaveRewritesAnyVersionSpellingAsTheHeader)
+{
+    const auto qdc = writeQdc("fp_save_spelling", "#Version 2\nset_region i_a clb(2,4) p1\n");
+    fp_v2::DeviceGrid device(genTestDescriptor());
+    fp_v2::QdcSerializer serializer;
+    serializer.load(device, qdc);
+    ASSERT_TRUE(serializer.save(device, qdc));
+
+    const std::string content = readAll(qdc);
+    const std::string header{fp_v2::QdcSerializer::kVersionHeader};
+    EXPECT_EQ(content.compare(0, header.size() + 1, header + "\n"), 0);
+    EXPECT_EQ(content.find("#Version"), std::string::npos);
+    EXPECT_EQ(content.find(header, 1), std::string::npos);
 }
 
 TEST(QdcSerializer, ATrailingCommentDoesNotStealThePartitionName)

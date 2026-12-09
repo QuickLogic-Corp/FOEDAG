@@ -8,9 +8,13 @@
 
 #include <QDebug>
 
+#include <algorithm>
+#include <cctype>
 #include <fstream>
 
 #include <map>
+#include <regex>
+#include <sstream>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -122,14 +126,14 @@ std::optional<SetRegionCommand> QdcSerializer::parseSetRegion(const std::string&
 bool QdcSerializer::save(const DeviceGrid& device, const std::filesystem::path& overrideFilePath)
 {
     const std::filesystem::path filePath = overrideFilePath.empty() ? m_path : overrideFilePath;
-    std::string content = serialize(device);
-    if (!m_reservedContent.empty()) {
-        content = m_reservedContent + content;
+    // Any spelling of the version line is replaced by the one this panel writes.
+    std::string content{kVersionHeader};
+    content += "\n";
+    std::istringstream reserved(m_reservedContent);
+    for (std::string line; std::getline(reserved, line);) {
+        if (!isVersion2Line(line)) content += line + "\n";
     }
-    const std::string header{kVersionHeader};
-    if (content.compare(0, header.size(), header) != 0) {
-        content = header + "\n" + content;
-    }
+    content += serialize(device);
     return FOEDAG::FileUtils::WriteToFile(filePath, content);
 }
 
@@ -358,18 +362,44 @@ void QdcSerializer::load(DeviceGrid& device, const std::vector<std::string>& lin
     }
 }
 
+bool QdcSerializer::isVersion2Line(const std::string& line)
+{
+    static const std::regex pattern(R"(^\s*#\s*version\s+2(\.0)?\s*$)", std::regex::icase);
+    return std::regex_match(line, pattern);
+}
+
 bool QdcSerializer::isVersion2(const std::filesystem::path& filePath)
 {
     std::ifstream stream(filePath);
-    std::string firstLine;
-    std::getline(stream, firstLine);
-    if (FOEDAG::StringUtils::startsWith(firstLine, "\xEF\xBB\xBF")) {
-        firstLine.erase(0, 3);
+    std::string line;
+    for (bool first = true; std::getline(stream, line); first = false) {
+        if (first && FOEDAG::StringUtils::startsWith(line, "\xEF\xBB\xBF")) line.erase(0, 3);
+        std::string text = line;
+        FOEDAG::StringUtils::trim(text);
+        if (!text.empty()) return isVersion2Line(text);
     }
-    if (!firstLine.empty() && firstLine.back() == '\r') {
-        firstLine.pop_back();
+    return false;
+}
+
+std::optional<std::string> QdcSerializer::versionLineOfALegacyFile(const std::filesystem::path& filePath)
+{
+    if (isVersion2(filePath)) return std::nullopt;
+    std::ifstream stream(filePath);
+    std::string line;
+    for (int number = 1; std::getline(stream, line); ++number) {
+        std::string text = line;
+        FOEDAG::StringUtils::trim(text);
+        if (number == 1 && FOEDAG::StringUtils::startsWith(text, "\xEF\xBB\xBF")) text.erase(0, 3);
+        if (text.empty() || text[0] != '#') continue;
+        std::string rest = text.substr(1);
+        FOEDAG::StringUtils::trim(rest);
+        std::transform(rest.begin(), rest.end(), rest.begin(),
+                       [](unsigned char c) { return std::tolower(c); });
+        if (!FOEDAG::StringUtils::startsWith(rest, "version")) continue;
+        if (rest.size() > 7 && std::isalnum(static_cast<unsigned char>(rest[7]))) continue;
+        return "line " + std::to_string(number) + ": " + text;
     }
-    return firstLine == kVersionHeader;
+    return std::nullopt;
 }
 
 std::vector<std::string> QdcSerializer::readCommands(const std::filesystem::path& filePath)

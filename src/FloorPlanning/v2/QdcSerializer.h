@@ -36,8 +36,14 @@ public:
     void load(DeviceGrid& device, const std::vector<std::string>& lines);
 
     static std::vector<std::string> readCommands(const std::filesystem::path& filePath);
-    // True when the file's first line is kVersionHeader; a BOM and a CR are ignored.
+    // "# version 2.0" in any case and spacing, "2" or "2.0"; kVersionHeader is what save writes.
+    static bool isVersion2Line(const std::string& line);
+    // True when the file's first non-blank line is a version 2 line; a BOM is ignored.
     static bool isVersion2(const std::filesystem::path& filePath);
+    // For a file that is not v2: the first line that still looks like a version line
+    // ("#version 2.0", "# version 2.1", ...), as "line N: <text>". A typo there silently
+    // selects the legacy flow.
+    static std::optional<std::string> versionLineOfALegacyFile(const std::filesystem::path& filePath);
 
     static std::optional<TileDescriptor> extractGridCoord(const std::string& data);
 

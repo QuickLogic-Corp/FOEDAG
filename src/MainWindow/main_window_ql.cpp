@@ -2711,8 +2711,8 @@ bool MainWindow::rewriteQdcForPanel(bool panelIsVersion2)
     if (backup.empty()) return false;
     std::ifstream in(qdc);
     std::string line;
-    for (bool first = true; std::getline(in, line); first = false) {
-      if (first && fileIsVersion2) continue;
+    while (std::getline(in, line)) {
+      if (fp_v2::QdcSerializer::isVersion2Line(line)) continue;
       if (StringUtils::startsWith(StringUtils::trim(line), "set_region")) continue;
       kept.push_back(line);
     }

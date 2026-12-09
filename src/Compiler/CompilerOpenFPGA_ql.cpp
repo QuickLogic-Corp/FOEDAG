@@ -10085,6 +10085,13 @@ bool CompilerOpenFPGA_ql::buildFloorplan(FloorplanJob& job) {
             : (qdc.empty() || !FileUtils::FileExists(qdc))
                 ? "Floorplanning version: v1 (no QDC file)"
                 : "Floorplanning version: v1 (the QDC file has no \"# version 2.0\" line)");
+    if (!qdcIsVersion2 && !qdc.empty() && FileUtils::FileExists(qdc)) {
+      if (const auto line = fp_v2::QdcSerializer::versionLineOfALegacyFile(qdc)) {
+        WarningMessage("The QDC file is read as a legacy (v1) file, though a line in it looks "
+                       "like a version line (" + *line + "). Only a first line of exactly "
+                       "\"# version 2.0\" makes it a Floorplanning v2 file.");
+      }
+    }
   }
   if (!qdcIsVersion2) {
     std::filesystem::path netlist_path = getPostSynthBlifFilePath();
