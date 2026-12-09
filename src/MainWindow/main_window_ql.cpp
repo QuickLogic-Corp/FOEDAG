@@ -1198,7 +1198,7 @@ void MainWindow::createActions() {
   connect(floorPlanningLegacyAction, &QAction::triggered, this,
           &MainWindow::floorPlanningLegacyActionTriggered);
 
-  floorPlanningAction = new QAction(tr("Floorplanning v2"), this);
+  floorPlanningAction = new QAction(tr("Floorplanning v2 (experimental)"), this);
   floorPlanningAction->setObjectName("actionFloorplanningV2");
   floorPlanningAction->setCheckable(true);
   connect(floorPlanningAction, &QAction::triggered, this,
@@ -2918,6 +2918,16 @@ void MainWindow::floorPlanningActionTriggered()
   };
 
   if (floorPlanningAction->isChecked()) {
+    if (!m_floorPlanningV2NoticeShown) {
+      m_floorPlanningV2NoticeShown = true;
+      QMessageBox notice(QMessageBox::Information, "Floorplanning v2",
+                         "Floorplanning v2 is experimental and may contain bugs.\n\n"
+                         "If it gives you problems, use the legacy tool instead: "
+                         "View > Floorplanning.",
+                         QMessageBox::Ok, this);
+      notice.setObjectName("floorplanningV2ExperimentalNotice");
+      notice.exec();
+    }
     closeFloorPlanningLegacy();
     CompilerOpenFPGA_ql* compiler = static_cast<CompilerOpenFPGA_ql*>(m_compiler);
 

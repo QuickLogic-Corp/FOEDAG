@@ -252,6 +252,7 @@ class MainWindow : public QMainWindow, public TopLevelInterface {
 
   fp::FloorPlanningWidget* m_floorPlanningLegacyWidget{nullptr};
   QProcess* m_floorPlanningLegacyVpr{nullptr};
+  bool m_floorPlanningV2NoticeShown{false};
   fp_v2::FloorPlanningWidget* m_floorPlanningWidget{nullptr};
   // [aurora2#3068] A .qdc edited outside the panel can change the synthesis mode too.
   QFileSystemWatcher* m_qdcWatcher{nullptr};
