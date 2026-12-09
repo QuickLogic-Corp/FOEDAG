@@ -4233,29 +4233,7 @@ CommandWrapperPtr CompilerOpenFPGA_ql::BaseVprCommand(QLDeviceTarget device_targ
     command->append(vpr_custom_options_string);
   }
 
-  std::string netlistFile;
-  switch (GetNetlistType()) {
-    case NetlistType::Verilog:
-      netlistFile = ProjManager()->projectName() + "_post_synth.v";
-      break;
-    case NetlistType::VHDL:
-      // Until we have a VHDL netlist reader in VPR
-      netlistFile = ProjManager()->projectName() + "_post_synth.v";
-      break;
-    case NetlistType::Edif:
-      netlistFile = ProjManager()->projectName() + "_post_synth.edif";
-      break;
-    case NetlistType::Blif:
-      netlistFile = ProjManager()->projectName() + "_post_synth.blif";
-      break;
-  }
-
-  if (const std::filesystem::path designNetlist = getDesignSourceNetlistPath();
-      !designNetlist.empty()) {
-    // VPR and OpenFPGA run with the project directory as their working directory.
-    netlistFile =
-        FileUtils::RelativeTo(designNetlist, ProjManager()->projectPath()).string();
-  }
+  const std::string netlistFile = vprNetlistFile();
 
   // QLDeviceTarget device_target = QLDeviceManager::getInstance()->getCurrentDeviceTarget();
 
@@ -4387,20 +4365,12 @@ CommandWrapperPtr CompilerOpenFPGA_ql::BaseVprCommand(QLDeviceTarget device_targ
   if (pack_without_floorplan) {
     // pack resolves the device geometry the IO constraints are made for
   } else if (s_describeOnly || GenerateIOFloorPlanConstraints()){
-    std::filesystem::path fp_constraint_filepath = ProjManager()->projectName() + "_constraints.xml";
-    std::filesystem::path fp_constraint_filepath_absolute = std::filesystem::path(ProjManager()->projectPath()) / fp_constraint_filepath;
-    PruneRelIpBlifs();
-    if (!m_relIpBlifs.empty()) {
-      // Relative-placement IPs registered: merge the relative-macro
-      // constraints (derived from the annotated netlist) with the IO
-      // constraints into a separate file. The default flow's
-      // <project>_constraints.xml is left untouched.
-      if (!s_describeOnly && !GenerateRelMacroConstraints(netlistFile)) {
-        return nullptr;
-      }
-      command->appendPath("--read_vpr_constraints", std::filesystem::path{ProjManager()->projectName() + "_rpm_constraints.xml"});
-    } else if (fs::exists(fp_constraint_filepath_absolute)) {
-      command->appendPath("--read_vpr_constraints", std::filesystem::path{ProjManager()->projectName() + "_constraints.xml"});
+    const std::optional<std::filesystem::path> constraints = vprConstraintsFile(netlistFile);
+    if (!constraints) {
+      return nullptr;
+    }
+    if (!constraints->empty()) {
+      command->appendPath("--read_vpr_constraints", *constraints);
     }
   }
   else { //IO floorplanning generation failed, must stop the flow
@@ -4420,6 +4390,43 @@ CommandWrapperPtr CompilerOpenFPGA_ql::BaseVprCommand(QLDeviceTarget device_targ
   }
 
   return command;
+}
+
+std::string CompilerOpenFPGA_ql::vprNetlistFile() {
+  if (const std::filesystem::path designNetlist = getDesignSourceNetlistPath();
+      !designNetlist.empty()) {
+    return FileUtils::RelativeTo(designNetlist, ProjManager()->projectPath()).string();
+  }
+  switch (GetNetlistType()) {
+    case NetlistType::Edif:
+      return ProjManager()->projectName() + "_post_synth.edif";
+    case NetlistType::Blif:
+      return ProjManager()->projectName() + "_post_synth.blif";
+    case NetlistType::Verilog:
+    case NetlistType::VHDL:  // VPR has no VHDL netlist reader
+    default:
+      return ProjManager()->projectName() + "_post_synth.v";
+  }
+}
+
+std::optional<std::filesystem::path> CompilerOpenFPGA_ql::vprConstraintsFile(
+    const std::string& netlistFile) {
+  PruneRelIpBlifs();
+  if (!m_relIpBlifs.empty()) {
+    // Relative-placement IPs registered: merge the relative-macro
+    // constraints (derived from the annotated netlist) with the IO
+    // constraints into a separate file. The default flow's
+    // <project>_constraints.xml is left untouched.
+    if (!s_describeOnly && !GenerateRelMacroConstraints(netlistFile)) {
+      return std::nullopt;
+    }
+    return std::filesystem::path{ProjManager()->projectName() + "_rpm_constraints.xml"};
+  }
+  const std::filesystem::path constraints{ProjManager()->projectName() + "_constraints.xml"};
+  if (fs::exists(std::filesystem::path(ProjManager()->projectPath()) / constraints)) {
+    return constraints;
+  }
+  return std::filesystem::path{};
 }
 
 #ifdef ENABLE_INCREMENTAL_COMPILATION_FOR_STA
@@ -5989,6 +5996,26 @@ bool CompilerOpenFPGA_ql::Packing() {
     // custom vpr options carry a value, which is kept.
     if(command_rerun.find("--disable_pack_retries") == std::string::npos) {
       command_rerun = setVprOnOffOption(command_rerun, "--disable_pack_retries", false);
+    }
+
+    // add_layout.py has just sized the fabric, so the floorplan constraints can be made
+    // for it now. Without them the packer puts atoms of different partitions into one
+    // cluster, and placement rejects that cluster (aurora2#3070). The engine models
+    // floorplan after pack and keeps its own records, so it is left as it is.
+    if (!m_engineSelected && generate_layout_via_script && layoutResolvedInPack()) {
+      const QLDeviceLayoutInfo::SizedInPackScope sizedInPack;
+      QLDeviceLayoutInfo::refresh(current_device_target);
+      if (!GenerateIOFloorPlanConstraints()) {
+        return false;
+      }
+      const std::optional<std::filesystem::path> constraints =
+          vprConstraintsFile(vprNetlistFile());
+      if (!constraints) {
+        return false;
+      }
+      if (!constraints->empty()) {
+        command_rerun += " --read_vpr_constraints " + constraints->string();
+      }
     }
 
     std::ofstream ofs((std::filesystem::path(ProjManager()->projectPath()) /
@@ -13840,6 +13867,18 @@ CommandWrapperPtr CompilerOpenFPGA_ql::getPackingCommand() {
 
   command->append("--pack");
   applyPnrOptions(*command);
+
+  if (!m_engineSelected && layoutResolvedInPack()) {
+    // Packing() gives the pack on the generated fabric the floorplan constraints made
+    // from these, after this command is built.
+    QLSettingsManager* settings = QLSettingsManager::getInstance();
+    for (const std::filesystem::path& source :
+         {settings->getQDCFilePath(), settings->getPCFFilePath()}) {
+      if (!source.empty()) {
+        command->addInputFile(source);
+      }
+    }
+  }
 
   if (m_engineSelected) {
     QLDeviceManager* devices = QLDeviceManager::getInstance();

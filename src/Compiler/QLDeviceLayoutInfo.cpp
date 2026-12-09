@@ -383,7 +383,7 @@ bool QLDeviceLayoutInfo::resolveFromAutoDeviceLog() {
   // invalidates it, Fail, InProgress) means the log's contents are not backed
   // by a Packing run this session can vouch for.
   Compiler* c = compiler();
-  if (!m_packSucceeded) {
+  if (!m_packSucceeded && !s_sizedInPack) {
     TaskManager* task_manager = (c != nullptr) ? c->GetTaskManager() : nullptr;
     Task* packing_task = (task_manager != nullptr) ? task_manager->task(PACKING) : nullptr;
     if ((packing_task == nullptr) || (packing_task->status() != TaskStatus::Success)) {
