@@ -4,7 +4,7 @@
 #include <string>
 #include <system_error>
 
-namespace fp {
+namespace fp_v2 {
 
 // [aurora2#1725] Where the floorplanning flow's artifacts live, in one place.
 //
@@ -60,4 +60,4 @@ inline std::filesystem::path floorplanningOptionsFile(const std::filesystem::pat
     return qdcPath.parent_path() / "floorplanning.cfg";
 }
 
-}  // namespace fp
+}  // namespace fp_v2

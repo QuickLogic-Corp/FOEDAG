@@ -22,6 +22,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #define COMPILER_H
 
 #include <filesystem>
+#include <functional>
 #include <set>
 #include <iostream>
 #include <map>
@@ -138,6 +139,8 @@ class Compiler {
   virtual bool RegisterCommands(TclInterpreter* interp, bool batchMode);
   void start();
   void finish();
+  // Runs in start(), on the calling thread, before the task's worker thread exists.
+  void setTaskStartHook(std::function<void()> hook) { m_taskStartHook = std::move(hook); }
   class ProjectManager* ProjManager() const {
     return m_projManager;
   }
@@ -387,6 +390,7 @@ class Compiler {
   std::string m_batchScript;
   std::string m_result;
   TclInterpreterHandler* m_tclInterpreterHandler{nullptr};
+  std::function<void()> m_taskStartHook;
   TaskManager* m_taskManager{nullptr};
   bool m_forceFullRun = false;
   TclCommandIntegration* m_tclCmdIntegration{nullptr};

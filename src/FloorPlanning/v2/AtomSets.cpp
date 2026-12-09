@@ -10,7 +10,7 @@
 #include <regex>
 #include <string_view>
 
-namespace fp {
+namespace fp_v2 {
 
 namespace {
 
@@ -298,4 +298,4 @@ std::map<std::string, int> tallyAtomResources(const AtomResourceMap& atomResourc
     return totals;
 }
 
-}  // namespace fp
+}  // namespace fp_v2

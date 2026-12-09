@@ -3,7 +3,7 @@
 #include <set>
 #include <string>
 
-namespace fp {
+namespace fp_v2 {
 
 // Natural (human) sort comparator: compares runs of digits numerically so that
 // e.g. x0[9] < x0[10] instead of the lexicographic x0[10] < x0[9].
@@ -34,4 +34,4 @@ struct NaturalLess {
 
 using NaturalStringSet = std::set<std::string, NaturalLess>;
 
-}  // namespace fp
+}  // namespace fp_v2

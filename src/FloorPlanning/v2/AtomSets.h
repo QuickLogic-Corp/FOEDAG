@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace fp {
+namespace fp_v2 {
 
 // [aurora2#1725] RTL instance path -> the netlist atoms its subtree owns.
 //
@@ -104,4 +104,4 @@ ResourceTally tallyResources(const std::set<std::string>& atomNames, int atomsPe
 std::map<std::string, int> tallyAtomResources(const AtomResourceMap& atomResources,
                                               const std::set<std::string>& paths);
 
-}  // namespace fp
+}  // namespace fp_v2

@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <fstream>
 
-namespace fp {
+namespace fp_v2 {
 
 namespace {
 
@@ -219,4 +219,4 @@ std::string RtlInstanceModel::topInstance() const
     return find(m_top) != nullptr ? m_top : std::string{};
 }
 
-}  // namespace fp
+}  // namespace fp_v2
