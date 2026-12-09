@@ -469,13 +469,22 @@ void DeviceGridWidget::setQdcFilePath(const std::filesystem::path& path)
 
 bool DeviceGridWidget::saveQdc()
 {
-    return m_qdcSerializer.save(m_device);
+    if (!m_qdcSerializer.save(m_device)) return false;
+    m_savedQdc = m_qdcSerializer.serialize(m_device);
+    return true;
+}
+
+// Compared with the panel's own last load or save, not the file, which it may format differently.
+bool DeviceGridWidget::hasUnsavedChanges()
+{
+    return m_qdcSerializer.serialize(m_device) != m_savedQdc;
 }
 
 void DeviceGridWidget::loadQdc()
 {
     unselect();
     m_qdcSerializer.load(m_device);
+    m_savedQdc = m_qdcSerializer.serialize(m_device);
     emit unselectPartitionRequested();
     reportPartitionChanges();
     update();

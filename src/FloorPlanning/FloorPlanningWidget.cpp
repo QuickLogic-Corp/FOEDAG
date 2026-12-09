@@ -358,8 +358,37 @@ void FloorPlanningWidget::resizeEvent(QResizeEvent* event)
     m_busyOverlayWidget->resize(event->size());
 }
 
+bool FloorPlanningWidget::confirmClose()
+{
+    if (!m_deviceWidget->hasUnsavedChanges()) return true;
+    if (!m_deviceWidget->isSaveQdcAllowed()) {
+        return QMessageBox::question(
+                   this, tr("Warning"),
+                   tr("Floor planning data were modified, but cannot be saved: the floorplan "
+                      "has errors, listed in Issues. Do you want to discard the changes?"),
+                   QMessageBox::Discard | QMessageBox::Cancel,
+                   QMessageBox::Cancel) == QMessageBox::Discard;
+    }
+    const QMessageBox::StandardButton answer = QMessageBox::question(
+        this, tr("Warning"), tr("Floor planning data were modified. Do you want to save it?"),
+        QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel, QMessageBox::Yes);
+    if (answer == QMessageBox::No) return true;
+    if (answer != QMessageBox::Yes) return false;
+    if (!m_deviceWidget->saveQdc()) {
+        onNotify("Fail to save QDC", "");
+        return false;
+    }
+    m_bnSaveQdc->setEnabled(false);
+    emit qdcFileSaved();
+    return true;
+}
+
 void FloorPlanningWidget::closeEvent(QCloseEvent* event)
 {
+  if (!confirmClose()) {
+    event->ignore();
+    return;
+  }
   emit closed();
   QWidget::closeEvent(event);
 }

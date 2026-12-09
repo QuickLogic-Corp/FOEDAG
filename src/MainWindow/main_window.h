@@ -258,6 +258,8 @@ class MainWindow : public QMainWindow, public TopLevelInterface {
   // [aurora2#3068] A .qdc edited outside the panel can change the synthesis mode too.
   std::string m_qdcFingerprint;
   void rememberQdcFile();
+  bool refuseWhilePanelOpen(QWidget* openPanel, const QString& title,
+                            const QString& openPanelName);
   void checkQdcFile();
   std::vector<std::pair<QAction*, QString>> m_recentProjectsActions;
   newProjectDialog* newProjdialog = nullptr;

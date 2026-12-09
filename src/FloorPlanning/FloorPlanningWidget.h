@@ -32,6 +32,8 @@ public:
     void loadNetList(const std::set<std::string>& elements);
     void setDeviceGridDescriptor(const DeviceGridDescriptorPtr& deviceDescriptor);
     void setQdcFilePath(const std::filesystem::path&, bool load = true);
+    // Asks about unsaved edits; false when the user keeps the panel open.
+    bool confirmClose();
 
 private slots:
     void onPartitionsChanged(const std::map<int, PartitionPtr>& partitions);

@@ -62,6 +62,7 @@ public:
 
     void setQdcFilePath(const std::filesystem::path& path);
     bool saveQdc();
+    bool hasUnsavedChanges();
     void loadQdc();
 
     void moveViewUp();
@@ -106,6 +107,7 @@ protected:
 private:
     DeviceGrid m_device;
     QdcSerializer m_qdcSerializer;
+    std::string m_savedQdc;
 
     bool m_isScrollToPartitionWhenSelected = false;
 

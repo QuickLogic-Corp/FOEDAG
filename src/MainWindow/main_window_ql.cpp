@@ -312,7 +312,8 @@ void MainWindow::ProgressVisible(bool visible) {
 
 void MainWindow::closeEvent(QCloseEvent* event) {
   if (confirmExitProgram() &&
-      (!m_floorPlanningWidget || m_floorPlanningWidget->confirmClose())) {
+      (!m_floorPlanningWidget || m_floorPlanningWidget->confirmClose()) &&
+      (!m_floorPlanningLegacyWidget || m_floorPlanningLegacyWidget->confirmClose())) {
     if (m_floorPlanningWidget) {
       // [aurora2#1725] Destroy the panel here and now rather than close()ing it. close()
       // goes through the closed() handler, which disposes of the widget with deleteLater();
@@ -409,6 +410,9 @@ bool MainWindow::closeProject(bool force, bool skipWelcomePage) {
       return false;
     }
     if (!force && m_floorPlanningWidget && !m_floorPlanningWidget->confirmClose()) {
+      return false;
+    }
+    if (!force && m_floorPlanningLegacyWidget && !m_floorPlanningLegacyWidget->confirmClose()) {
       return false;
     }
 
@@ -2808,13 +2812,9 @@ void MainWindow::floorPlanningLegacyActionTriggered()
   };
 
   if (floorPlanningLegacyAction->isChecked()) {
-    if (m_floorPlanningWidget) {
-      floorPlanningAction->setChecked(false);
-      floorPlanningActionTriggered();
-      if (m_floorPlanningWidget) {
-        cleanFloorPlanningUI();
-        return;
-      }
+    if (refuseWhilePanelOpen(m_floorPlanningWidget, "Floorplanning", "Floorplanning v2")) {
+      cleanFloorPlanningUI();
+      return;
     }
 
     CompilerOpenFPGA_ql* compiler = static_cast<CompilerOpenFPGA_ql*>(m_compiler);
@@ -2989,9 +2989,29 @@ void MainWindow::floorPlanningLegacyActionTriggered()
     }
   } else {
     if (m_floorPlanningLegacyWidget) {
+      if (!m_floorPlanningLegacyWidget->confirmClose()) {
+        QSignalBlocker sblocker(floorPlanningLegacyAction);
+        floorPlanningLegacyAction->setChecked(true);
+        return;
+      }
       cleanFloorPlanningUI();
     }
   }
+}
+
+// One floorplanning panel at a time, and only closing it frees the other (REQ-004).
+bool MainWindow::refuseWhilePanelOpen(QWidget* openPanel, const QString& title,
+                                      const QString& openPanelName) {
+  if (!openPanel) return false;
+  QMessageBox box(QMessageBox::Information, title,
+                  openPanelName + " is open. Close it first: only one floorplanning panel "
+                                  "can be open at a time.",
+                  QMessageBox::Ok, this);
+  box.setObjectName("floorplanningOtherPanelOpen");
+  box.exec();
+  openPanel->raise();
+  openPanel->activateWindow();
+  return true;
 }
 
 
@@ -3009,6 +3029,11 @@ void MainWindow::floorPlanningActionTriggered()
   };
 
   if (floorPlanningAction->isChecked()) {
+    if (refuseWhilePanelOpen(m_floorPlanningLegacyWidget, "Floorplanning v2",
+                             "The legacy Floorplanning panel")) {
+      cleanFloorPlanningUI();
+      return;
+    }
     if (!m_floorPlanningV2NoticeShown) {
       m_floorPlanningV2NoticeShown = true;
       QMessageBox notice(QMessageBox::Information, "Floorplanning v2",
@@ -3019,7 +3044,6 @@ void MainWindow::floorPlanningActionTriggered()
       notice.setObjectName("floorplanningV2ExperimentalNotice");
       notice.exec();
     }
-    closeFloorPlanningLegacy();
     CompilerOpenFPGA_ql* compiler = static_cast<CompilerOpenFPGA_ql*>(m_compiler);
 
     // [aurora2#1725] Floorplanning is a post-synthesis activity. Every figure the panel
