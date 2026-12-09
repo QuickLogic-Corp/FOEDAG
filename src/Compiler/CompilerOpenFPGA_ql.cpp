@@ -10130,6 +10130,8 @@ bool CompilerOpenFPGA_ql::buildFloorplan(FloorplanJob& job) {
     for (std::string line: lines) {
       // [aurora2#1725] readCommands() returns comments as well as commands, so that saving
       // the .qdc cannot destroy them. They are not commands.
+      // The v1 reader cut a trailing comment off every command.
+      if (!qdcIsVersion2) line = line.substr(0, line.find('#'));
       line = StringUtils::trim(line);
       if (line.empty() || line[0] == '#') {
         continue;
