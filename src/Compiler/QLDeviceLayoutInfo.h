@@ -15,7 +15,7 @@ namespace FOEDAG {
 //
 // Columns are 1-based ARRAY column indices - the numbering config.json and
 // add_layout.py use. The architecture writes them at startx = col + 1, and
-// fp::DeviceGridDescriptor uses raw startx, so a value from here needs
+// fp_v2::DeviceGridDescriptor uses raw startx, so a value from here needs
 // converting before it is handed to either.
 class QLDeviceLayout {
  public:

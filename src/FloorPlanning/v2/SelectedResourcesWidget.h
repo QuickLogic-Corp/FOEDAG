@@ -11,7 +11,7 @@ class QLabel;
 class QTabWidget;
 class QTableWidget;
 
-namespace fp {
+namespace fp_v2 {
 
 // [aurora2#1725] "Selected RTL Resources": what the instances selected in the RTL hierarchy
 // tree would cost, in the same units a partition's row reports. Sits under that tree and
@@ -55,4 +55,4 @@ private:
     void setAtomRows(const std::map<std::string, int>& atomResources);
 };
 
-}  // namespace fp
+}  // namespace fp_v2

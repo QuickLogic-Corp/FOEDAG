@@ -13,7 +13,7 @@
 #include <algorithm>
 #include <vector>
 
-namespace fp {
+namespace fp_v2 {
 
 namespace {
 
@@ -152,4 +152,4 @@ void SelectedResourcesWidget::clear()
     setSelectedResources(ResourceTally{}, {}, 0);
 }
 
-}  // namespace fp
+}  // namespace fp_v2

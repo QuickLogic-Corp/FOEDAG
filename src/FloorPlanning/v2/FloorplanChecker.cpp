@@ -11,7 +11,7 @@
 #include <fstream>
 #include <sstream>
 
-namespace fp {
+namespace fp_v2 {
 
 namespace {
 
@@ -131,4 +131,4 @@ bool FloorplanChecker::check(const std::filesystem::path& projectPath,
     return true;
 }
 
-}  // namespace fp
+}  // namespace fp_v2
