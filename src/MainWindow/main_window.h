@@ -94,6 +94,8 @@ class MainWindow : public QMainWindow, public TopLevelInterface {
   void closeFloorPlanningLegacy(bool deleteNow = false);
   // Backs up a .qdc the other panel version wrote and warns; false when the backup failed.
   bool backUpQdcOfOtherVersion(bool panelIsVersion2);
+  bool rewriteQdcForPanel(bool panelIsVersion2);
+  std::filesystem::path backUpQdc(const std::filesystem::path& qdc, bool fileIsVersion2);
   void floorPlanningActionTriggered();
 
   // [aurora2#1725 stage P7] Populate an ALREADY-CREATED FloorPlanning panel from the files

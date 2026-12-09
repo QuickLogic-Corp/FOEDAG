@@ -2667,19 +2667,10 @@ void MainWindow::refreshFloorPlanningData()
   }
 }
 
-bool MainWindow::backUpQdcOfOtherVersion(bool panelIsVersion2)
+std::filesystem::path MainWindow::backUpQdc(const std::filesystem::path& qdc,
+                                            bool fileIsVersion2)
 {
-  const std::filesystem::path qdc = StringUtils::replaceAll(
-      QLSettingsManager::getInstance()->settings_json_filepath.string(), ".json", ".qdc");
   std::error_code ec;
-  if (!std::filesystem::exists(qdc, ec) || std::filesystem::file_size(qdc, ec) == 0) {
-    return true;
-  }
-  const bool fileIsVersion2 = fp_v2::QdcSerializer::isVersion2(qdc);
-  if (fileIsVersion2 == panelIsVersion2) {
-    return true;
-  }
-
   const std::string stem = qdc.string() + (fileIsVersion2 ? ".v2." : ".v1.") +
                            QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss").toStdString();
   std::filesystem::path backup = stem + ".bak";
@@ -2693,8 +2684,80 @@ bool MainWindow::backUpQdcOfOtherVersion(bool panelIsVersion2)
                                    fileIsVersion2 ? "Floorplanning v2" : "the legacy Floorplanning",
                                    QString::fromStdString(backup.string()),
                                    QString::fromStdString(ec.message())));
+    return {};
+  }
+  return backup;
+}
+
+// Synthesis follows the .qdc version, so a panel asking for its synthesis mode first makes the
+// .qdc its own version. set_region names mean different things in the two versions, so they go.
+bool MainWindow::rewriteQdcForPanel(bool panelIsVersion2)
+{
+  const std::filesystem::path qdc =
+      std::filesystem::path(StringUtils::replaceAll(
+                                QLSettingsManager::getInstance()->settings_json_filepath.string(),
+                                ".json", ".qdc"))
+          .lexically_normal();
+  const std::string header{fp_v2::QdcSerializer::kVersionHeader};
+  std::error_code ec;
+  const bool empty = !std::filesystem::exists(qdc, ec) || std::filesystem::file_size(qdc, ec) == 0;
+  const bool fileIsVersion2 = !empty && fp_v2::QdcSerializer::isVersion2(qdc);
+  if (fileIsVersion2 == panelIsVersion2) return true;
+
+  std::filesystem::path backup;
+  std::vector<std::string> kept;
+  if (!empty) {
+    backup = backUpQdc(qdc, fileIsVersion2);
+    if (backup.empty()) return false;
+    std::ifstream in(qdc);
+    std::string line;
+    for (bool first = true; std::getline(in, line); first = false) {
+      if (first && fileIsVersion2) continue;
+      if (StringUtils::startsWith(StringUtils::trim(line), "set_region")) continue;
+      kept.push_back(line);
+    }
+  }
+  std::ofstream out(qdc, std::ios::trunc);
+  if (panelIsVersion2) out << header << "\n";
+  for (const std::string& line : kept) out << line << "\n";
+  out.close();
+  if (!out) {
+    QMessageBox::critical(this, "Floor Planning cannot be started.",
+                          QString("Writing %1 failed.").arg(QString::fromStdString(qdc.string())));
     return false;
   }
+  // The synthesis that follows covers the change; the watcher must not start a compile step.
+  watchQdcFile();
+  if (empty) return true;
+
+  // The panel's synthesis request already said so; a second modal here would stack on it.
+  m_compiler->WarningMessage(
+      qdc.filename().string() + " was written by " +
+      (fileIsVersion2 ? "Floorplanning v2" : "the legacy Floorplanning") + ". It is now a " +
+      (panelIsVersion2 ? "Floorplanning v2" : "legacy Floorplanning") +
+      " file, without its set_region commands. The original is backed up as " + backup.string() +
+      ".");
+  return true;
+}
+
+bool MainWindow::backUpQdcOfOtherVersion(bool panelIsVersion2)
+{
+  const std::filesystem::path qdc =
+      std::filesystem::path(StringUtils::replaceAll(
+                                QLSettingsManager::getInstance()->settings_json_filepath.string(),
+                                ".json", ".qdc"))
+          .lexically_normal();
+  std::error_code ec;
+  if (!std::filesystem::exists(qdc, ec) || std::filesystem::file_size(qdc, ec) == 0) {
+    return true;
+  }
+  const bool fileIsVersion2 = fp_v2::QdcSerializer::isVersion2(qdc);
+  if (fileIsVersion2 == panelIsVersion2) {
+    return true;
+  }
+
+  const std::filesystem::path backup = backUpQdc(qdc, fileIsVersion2);
+  if (backup.empty()) return false;
 
   QMessageBox warning(
       QMessageBox::Warning, "Floorplanning",
@@ -2758,10 +2821,15 @@ void MainWindow::floorPlanningLegacyActionTriggered()
     std::filesystem::path postSynthBlifFilePath = compiler->getPostSynthBlifFilePath();
     if (FileUtils::FileExists(postSynthBlifFilePath) &&
         compiler->ownerTableState() == CompilerOpenFPGA_ql::OwnerTableState::Written) {
-      QMessageBox box(QMessageBox::Information, "Floorplanning needs a new synthesis",
-                      "The last synthesis ran in floorplanning mode for Floorplanning v2. "
-                      "It names cells in a way the legacy Floorplanning tool cannot use.\n\n"
-                      "Re-run synthesis in standard mode?",
+      QString text = "The last synthesis ran in floorplanning mode for Floorplanning v2. "
+                     "It names cells in a way the legacy Floorplanning tool cannot use.\n\n"
+                     "Re-run synthesis in standard mode?";
+      const std::filesystem::path qdc = QLSettingsManager::getInstance()->getQDCFilePath();
+      if (!qdc.empty() && FileUtils::FileExists(qdc) && fp_v2::QdcSerializer::isVersion2(qdc)) {
+        text += " The QDC file is a Floorplanning v2 file, so it is first backed up and "
+                "rewritten as a legacy file, without its set_region commands.";
+      }
+      QMessageBox box(QMessageBox::Information, "Floorplanning needs a new synthesis", text,
                       QMessageBox::Cancel, this);
       box.setObjectName("floorplanningLegacySynthesisRequest");
       QPushButton* rerun = box.addButton("Re-run Synthesis", QMessageBox::AcceptRole);
@@ -2775,7 +2843,7 @@ void MainWindow::floorPlanningLegacyActionTriggered()
                                  "then open Floorplanning again.");
         return;
       }
-      compiler->requestStandardSynthesis();
+      if (!rewriteQdcForPanel(/*panelIsVersion2*/false)) return;
       m_taskManager->startTask(SYNTHESIS);
       return;
     }
@@ -2992,24 +3060,26 @@ void MainWindow::floorPlanningActionTriggered()
       return;
     }
     if (tableState != OwnerTableState::Written) {
-      const bool noRegion = tableState == OwnerTableState::NoRegion;
+      const bool standardMode = tableState == OwnerTableState::StandardMode;
       const std::filesystem::path qdc =
           QLSettingsManager::getInstance()->getQDCFilePath();
-      const QString standardReason =
-          qdc.empty() || !FileUtils::FileExists(qdc)
-              ? "the project has no QDC file"
-              : !fp_v2::QdcSerializer::isVersion2(qdc) ? "the QDC file is a legacy (v1) file"
-                                                       : "the QDC file has no set_region";
+      std::error_code ec;
+      const bool hasQdc = !qdc.empty() && std::filesystem::file_size(qdc, ec) > 0 && !ec;
       QString text =
-          noRegion
-              ? "Floor Planning needs synthesis in floorplanning mode, which "
-                "records the RTL instance that owns each cell. Synthesis ran "
-                "in standard mode because " + standardReason + ".\n\n"
-                "Re-run synthesis in floorplanning mode? It can use a few "
-                "more LUTs. This runs once: afterwards, synthesis follows "
-                "the QDC file."
-              : "The QDC file has a set_region, but the last synthesis ran "
-                "in standard mode, so it did not record the RTL instance that "
+          standardMode
+              ? QString("Floor Planning needs synthesis in floorplanning mode, which "
+                        "records the RTL instance that owns each cell. Synthesis ran "
+                        "in standard mode because %1.\n\n"
+                        "Re-run synthesis in floorplanning mode? It can use a few "
+                        "more LUTs. %2")
+                    .arg(hasQdc ? "the QDC file is a legacy (v1) file"
+                                : "the project has no QDC file",
+                         hasQdc ? "The QDC file is first backed up and rewritten as a "
+                                  "Floorplanning v2 file, without its set_region commands."
+                                : "A QDC file with the line \"# version 2.0\" is created "
+                                  "first, so synthesis keeps this mode.")
+              : "The QDC file is a Floorplanning v2 file, but the last synthesis "
+                "ran in standard mode, so it did not record the RTL instance that "
                 "owns each cell.\n\n"
                 "Re-run synthesis in floorplanning mode? It can use a few "
                 "more LUTs.";
@@ -3033,7 +3103,7 @@ void MainWindow::floorPlanningActionTriggered()
                                  "then open Floor Planning again.");
         return;
       }
-      if (noRegion) compiler->requestOwnerTable();
+      if (!rewriteQdcForPanel(/*panelIsVersion2*/true)) return;
       m_taskManager->startTask(SYNTHESIS);
       return;
     }

@@ -482,10 +482,6 @@ bool CompilerOpenFPGA_ql::faultAfterTool(const std::string& stage) const {
 
 void CompilerOpenFPGA_ql::AfterCompileTask(Action action, bool ok) {
   m_floorplanOutcome.reset();
-  if (action == Action::Synthesis) {
-    m_ownerTableRequested = false;
-    m_standardSynthesisRequested = false;
-  }
   backend().taskFinished(ok);
   if (m_statusRefresh) {
     m_statusRefresh->taskFinished();
@@ -2941,13 +2937,12 @@ bool CompilerOpenFPGA_ql::SynthesisCanWriteOwnerTable() {
 CompilerOpenFPGA_ql::OwnerTableState CompilerOpenFPGA_ql::ownerTableState() {
   if (FileUtils::FileExists(FloorplanningAtomsets())) return OwnerTableState::Written;
   if (!SynthesisCanWriteOwnerTable()) return OwnerTableState::Unsupported;
-  if (QdcIsVersion2() && QdcHasSetRegion()) return OwnerTableState::SynthesisOutdated;
-  return OwnerTableState::NoRegion;
+  if (QdcIsVersion2()) return OwnerTableState::SynthesisOutdated;
+  return OwnerTableState::StandardMode;
 }
 
 bool CompilerOpenFPGA_ql::UseFloorplanningSynthesisFlow() {
-  if (m_standardSynthesisRequested) return false;
-  return m_ownerTableRequested || (QdcIsVersion2() && QdcHasSetRegion());
+  return QdcIsVersion2();
 }
 
 bool CompilerOpenFPGA_ql::IsSynthesisFlowChanged() {
@@ -2958,12 +2953,14 @@ bool CompilerOpenFPGA_ql::IsSynthesisFlowChanged() {
 }
 
 void CompilerOpenFPGA_ql::WarnSynthesisFlowChanged() {
-  const bool legacyRegions = !QdcIsVersion2() && QdcHasSetRegion();
+  const std::filesystem::path qdc = QLSettingsManager::getInstance()->getQDCFilePath();
+  std::error_code ec;
+  const bool hasQdc = !qdc.empty() && std::filesystem::file_size(qdc, ec) > 0 && !ec;
   WarningMessage(UseFloorplanningSynthesisFlow()
-                     ? "The QDC file now has a set_region, so synthesis must run again in "
-                       "floorplanning mode. Synthesis and the later steps are out of date."
-                     : std::string(legacyRegions ? "The QDC file is a legacy (v1) file"
-                                                 : "The QDC file has no set_region") +
+                     ? "The QDC file is now a Floorplanning v2 file, so synthesis must run again "
+                       "in floorplanning mode. Synthesis and the later steps are out of date."
+                     : std::string(hasQdc ? "The QDC file is a legacy (v1) file"
+                                          : "The project has no QDC file") +
                            ", so synthesis must run again in standard mode, as in earlier "
                            "Aurora releases. Synthesis and the later steps are out of date.");
 }
