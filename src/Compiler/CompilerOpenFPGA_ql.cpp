@@ -2954,12 +2954,14 @@ bool CompilerOpenFPGA_ql::IsSynthesisFlowChanged() {
 }
 
 void CompilerOpenFPGA_ql::WarnSynthesisFlowChanged() {
+  const bool legacyRegions = !QdcIsVersion2() && QdcHasSetRegion();
   WarningMessage(UseFloorplanningSynthesisFlow()
                      ? "The QDC file now has a set_region, so synthesis must run again in "
                        "floorplanning mode. Synthesis and the later steps are out of date."
-                     : "The QDC file has no set_region, so synthesis must run again in "
-                       "standard mode, as in earlier Aurora releases. Synthesis and the later "
-                       "steps are out of date.");
+                     : std::string(legacyRegions ? "The QDC file is a legacy (v1) file"
+                                                 : "The QDC file has no set_region") +
+                           ", so synthesis must run again in standard mode, as in earlier "
+                           "Aurora releases. Synthesis and the later steps are out of date.");
 }
 
 bool CompilerOpenFPGA_ql::QdcIsVersion2() {
@@ -10076,6 +10078,13 @@ bool CompilerOpenFPGA_ql::buildFloorplan(FloorplanJob& job) {
   filepath_fpga_io_map_xml = QLDeviceManager::getInstance()->deviceOpenFPGAIOMapFile();
 
   const bool qdcIsVersion2 = QdcIsVersion2();
+  if (!s_describeOnly) {
+    const std::filesystem::path qdc = QLSettingsManager::getInstance()->getQDCFilePath();
+    Message(qdcIsVersion2 ? "Floorplanning version: v2"
+            : (qdc.empty() || !FileUtils::FileExists(qdc))
+                ? "Floorplanning version: v1 (no QDC file)"
+                : "Floorplanning version: v1 (the QDC file has no \"# version 2.0\" line)");
+  }
   if (!qdcIsVersion2) {
     std::filesystem::path netlist_path = getPostSynthBlifFilePath();
 

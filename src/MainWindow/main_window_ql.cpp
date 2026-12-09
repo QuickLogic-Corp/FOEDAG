@@ -2696,8 +2696,8 @@ bool MainWindow::backUpQdcOfOtherVersion(bool panelIsVersion2)
     return false;
   }
 
-  QMessageBox::warning(
-      this, "Floorplanning",
+  QMessageBox warning(
+      QMessageBox::Warning, "Floorplanning",
       QString("%1 was written by %2.\n\n"
               "This panel loads what it can read from it. Saving rewrites the file "
               "in the %3 format.\n\n"
@@ -2705,7 +2705,10 @@ bool MainWindow::backUpQdcOfOtherVersion(bool panelIsVersion2)
           .arg(QString::fromStdString(qdc.filename().string()),
                fileIsVersion2 ? "Floorplanning v2" : "the legacy Floorplanning",
                panelIsVersion2 ? "Floorplanning v2" : "legacy Floorplanning",
-               QString::fromStdString(backup.string())));
+               QString::fromStdString(backup.string())),
+      QMessageBox::Ok, this);
+  warning.setObjectName("floorplanningQdcVersionWarning");
+  warning.exec();
   return true;
 }
 
@@ -2821,6 +2824,7 @@ void MainWindow::floorPlanningLegacyActionTriggered()
         });
         connect(m_floorPlanningLegacyWidget, &fp::FloorPlanningWidget::qdcFileSaved, this, [this, compiler](){
           compiler->onQdcFileSaved();
+          watchQdcFile();
           updateSourceTree();
         });
       
@@ -2961,7 +2965,8 @@ void MainWindow::floorPlanningActionTriggered()
       const QString standardReason =
           qdc.empty() || !FileUtils::FileExists(qdc)
               ? "the project has no QDC file"
-              : "the QDC file has no set_region";
+              : !fp_v2::QdcSerializer::isVersion2(qdc) ? "the QDC file is a legacy (v1) file"
+                                                       : "the QDC file has no set_region";
       QString text =
           noRegion
               ? "Floor Planning needs synthesis in floorplanning mode, which "
@@ -2982,6 +2987,7 @@ void MainWindow::floorPlanningActionTriggered()
       QMessageBox box(QMessageBox::Information,
                       "Floor Planning needs a new synthesis", text,
                       QMessageBox::Cancel, this);
+      box.setObjectName("floorplanningSynthesisRequest");
       QPushButton* rerun =
           box.addButton("Re-run Synthesis", QMessageBox::AcceptRole);
       box.setDefaultButton(rerun);
