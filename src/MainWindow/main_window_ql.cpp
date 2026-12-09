@@ -82,7 +82,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "foedag_version.h"
 #include "Compiler/QLSettingsManager.h"
 #include <QDateTime>
-#include <QFileSystemWatcher>
 
 #include "FloorPlanning/FloorPlanningWidget.h"
 #include "FloorPlanning/SynthResourceExtractor.h"
@@ -164,6 +163,7 @@ MainWindow::MainWindow(Session* session)
     : m_session(session), m_settings("settings", QSettings::IniFormat) {
   /* Window settings */
   m_compiler = session->GetCompiler();
+  if (m_compiler) m_compiler->setTaskStartHook([this]() { checkQdcFile(); });
   m_interpreter = session->TclInterp();
 
   m_showWelcomePage = m_settings.value(SHOW_WELCOMEPAGE_KEY, true).toBool();
@@ -271,7 +271,7 @@ MainWindow::MainWindow(Session* session)
 
   QObject::connect(QLSettingsManager::getInstance(), &QLSettingsManager::settingsChanged, this, [this](){
     m_compiler->invalidateTaskStatuses();
-    watchQdcFile();
+    rememberQdcFile();
   });
   QObject::connect(DesignFileWatcher::Instance(), &DesignFileWatcher::designFilesChanged, this, [this](){
     m_compiler->invalidateTaskStatuses();
@@ -336,7 +336,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 void MainWindow::ScriptFinished() {
   ProgressVisible(false);
   DesignFileWatcher::Instance()->updateDesignFileWatchers(m_projectManager);
-  watchQdcFile();
+  rememberQdcFile();
   saveSettings();
 }
 
@@ -2100,7 +2100,7 @@ void MainWindow::ReShowWindow(QString strProject) {
 
   // Update watcher files on newly created project
   DesignFileWatcher::Instance()->updateDesignFileWatchers(m_projectManager);
-  watchQdcFile();
+  rememberQdcFile();
 }
 
 void MainWindow::clearDockWidgets() {
@@ -2727,7 +2727,7 @@ bool MainWindow::rewriteQdcForPanel(bool panelIsVersion2)
     return false;
   }
   // The synthesis that follows covers the change; the watcher must not start a compile step.
-  watchQdcFile();
+  rememberQdcFile();
   if (empty) return true;
 
   // The panel's synthesis request already said so; a second modal here would stack on it.
@@ -2915,7 +2915,7 @@ void MainWindow::floorPlanningLegacyActionTriggered()
         });
         connect(m_floorPlanningLegacyWidget, &fp::FloorPlanningWidget::qdcFileSaved, this, [this, compiler](){
           compiler->onQdcFileSaved();
-          watchQdcFile();
+          rememberQdcFile();
           updateSourceTree();
         });
       
@@ -3175,7 +3175,7 @@ void MainWindow::floorPlanningActionTriggered()
     });
     connect(m_floorPlanningWidget, &fp_v2::FloorPlanningWidget::qdcFileSaved, this, [this, compiler](){
       compiler->onQdcFileSaved();
-      watchQdcFile();
+      rememberQdcFile();
       updateSourceTree();
     });
 
@@ -3433,36 +3433,12 @@ static std::string QdcFingerprint() {
   return qdc.string() + '\n' + content.str();
 }
 
-// Re-reads the .qdc state as the baseline, without acting on it.
-void MainWindow::watchQdcFile() {
-  if (!m_qdcWatcher) {
-    m_qdcWatcher = new QFileSystemWatcher(this);
-    connect(m_qdcWatcher, &QFileSystemWatcher::fileChanged, this,
-            &MainWindow::onQdcMaybeChanged);
-    // A deleted or newly created .qdc, and editors that save by replacing the file,
-    // show up only as a change to its directory.
-    connect(m_qdcWatcher, &QFileSystemWatcher::directoryChanged, this,
-            &MainWindow::onQdcMaybeChanged);
-  }
-  m_qdcFingerprint = QdcFingerprint();
-  QStringList watched = m_qdcWatcher->files() + m_qdcWatcher->directories();
-  if (!watched.isEmpty()) m_qdcWatcher->removePaths(watched);
-  QStringList paths;
-  if (m_projectManager && !m_projectManager->getProjectPath().isEmpty()) {
-    paths << m_projectManager->getProjectPath();
-  }
-  const std::filesystem::path qdc = QLSettingsManager::getInstance()->getQDCFilePath();
-  if (!qdc.empty() && FileUtils::FileExists(qdc)) {
-    paths << QString::fromStdString(qdc.string())
-          << QString::fromStdString(qdc.parent_path().string());
-  }
-  paths.removeDuplicates();
-  if (!paths.isEmpty()) m_qdcWatcher->addPaths(paths);
-}
+void MainWindow::rememberQdcFile() { m_qdcFingerprint = QdcFingerprint(); }
 
-void MainWindow::onQdcMaybeChanged() {
+// An edit made outside Aurora is handled before the next task, on this thread.
+void MainWindow::checkQdcFile() {
   if (QdcFingerprint() == m_qdcFingerprint) return;
-  watchQdcFile();
+  rememberQdcFile();
   if (!m_compiler || !m_projectManager || m_projectManager->getDesignFiles().empty()) return;
   static_cast<CompilerOpenFPGA_ql*>(m_compiler)->onQdcFileSaved();
 }
@@ -3477,7 +3453,7 @@ void MainWindow::handleProjectOpened() {
   updateSourceTree();
   // Update watcher files
   DesignFileWatcher::Instance()->updateDesignFileWatchers(m_projectManager);
-  watchQdcFile();
+  rememberQdcFile();
 }
 
 void MainWindow::saveWelcomePageConfig() {

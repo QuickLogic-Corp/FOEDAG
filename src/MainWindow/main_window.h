@@ -32,7 +32,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <memory>
 
 class QAction;
-class QFileSystemWatcher;
 class QLabel;
 class QProgressBar;
 class QStackedWidget;
@@ -257,10 +256,9 @@ class MainWindow : public QMainWindow, public TopLevelInterface {
   bool m_floorPlanningV2NoticeShown{false};
   fp_v2::FloorPlanningWidget* m_floorPlanningWidget{nullptr};
   // [aurora2#3068] A .qdc edited outside the panel can change the synthesis mode too.
-  QFileSystemWatcher* m_qdcWatcher{nullptr};
   std::string m_qdcFingerprint;
-  void watchQdcFile();
-  void onQdcMaybeChanged();
+  void rememberQdcFile();
+  void checkQdcFile();
   std::vector<std::pair<QAction*, QString>> m_recentProjectsActions;
   newProjectDialog* newProjdialog = nullptr;
   /* Tool bar objects */
