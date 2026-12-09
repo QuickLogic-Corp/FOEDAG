@@ -375,6 +375,14 @@ bool QdcSerializer::isVersion2Line(const std::string& line)
     return std::regex_match(line, pattern);
 }
 
+bool QdcSerializer::isSetRegionCommand(const std::string& command)
+{
+    std::istringstream words(command);
+    std::string first;
+    words >> first;
+    return first == "set_region";
+}
+
 bool QdcSerializer::isVersion2(const std::filesystem::path& filePath)
 {
     std::ifstream stream(filePath);

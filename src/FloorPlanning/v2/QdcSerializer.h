@@ -38,6 +38,8 @@ public:
     static std::vector<std::string> readCommands(const std::filesystem::path& filePath);
     // "# version 2.0" in any case and spacing, "2" or "2.0"; kVersionHeader is what save writes.
     static bool isVersion2Line(const std::string& line);
+    // A whole command (see readCommands) whose first word, after any spaces or tabs, is set_region.
+    static bool isSetRegionCommand(const std::string& command);
     // True when the file's first non-blank line is a version 2 line; a BOM is ignored.
     static bool isVersion2(const std::filesystem::path& filePath);
     // For a file that is not v2: the first line that still looks like a version line

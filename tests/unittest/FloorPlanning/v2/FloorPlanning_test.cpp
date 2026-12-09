@@ -2025,6 +2025,18 @@ TEST(QdcSerializer, ALegacyFileNamesItsNearMissVersionLine)
               std::nullopt);
 }
 
+TEST(QdcSerializer, ASetRegionCommandIsItsFirstWord)
+{
+    using fp_v2::QdcSerializer;
+    EXPECT_TRUE(QdcSerializer::isSetRegionCommand("set_region i_a clb(2,4) p1"));
+    EXPECT_TRUE(QdcSerializer::isSetRegionCommand("set_region\ti_a clb(2,4) p1"));
+    EXPECT_TRUE(QdcSerializer::isSetRegionCommand("  \tset_region i_a clb(2,4)"));
+    EXPECT_FALSE(QdcSerializer::isSetRegionCommand("set_regions i_a clb(2,4)"));
+    EXPECT_FALSE(QdcSerializer::isSetRegionCommand("# set_region i_a clb(2,4)"));
+    EXPECT_FALSE(QdcSerializer::isSetRegionCommand("set_io_side top a"));
+    EXPECT_FALSE(QdcSerializer::isSetRegionCommand(""));
+}
+
 TEST(QdcSerializer, SaveRewritesAnyVersionSpellingAsTheHeader)
 {
     const auto qdc = writeQdc("fp_save_spelling", "#Version 2\nset_region i_a clb(2,4) p1\n");

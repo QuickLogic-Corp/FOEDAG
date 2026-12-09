@@ -2713,12 +2713,11 @@ bool MainWindow::rewriteQdcForPanel(bool panelIsVersion2)
   if (!empty) {
     backup = backUpQdc(qdc, fileIsVersion2);
     if (backup.empty()) return false;
-    std::ifstream in(qdc);
-    std::string line;
-    while (std::getline(in, line)) {
-      if (fp_v2::QdcSerializer::isVersion2Line(line)) continue;
-      if (StringUtils::startsWith(StringUtils::trim(line), "set_region")) continue;
-      kept.push_back(line);
+    // Whole commands, so a set_region continued over several lines goes as a whole.
+    for (const std::string& command : fp_v2::QdcSerializer::readCommands(qdc)) {
+      if (fp_v2::QdcSerializer::isVersion2Line(command)) continue;
+      if (fp_v2::QdcSerializer::isSetRegionCommand(command)) continue;
+      kept.push_back(command);
     }
   }
   std::ofstream out(qdc, std::ios::trunc);

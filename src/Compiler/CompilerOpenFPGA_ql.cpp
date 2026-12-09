@@ -2974,9 +2974,8 @@ bool CompilerOpenFPGA_ql::QdcIsVersion2() {
 bool CompilerOpenFPGA_ql::QdcHasSetRegion() {
   const std::filesystem::path qdc = QLSettingsManager::getInstance()->getQDCFilePath();
   if (qdc.empty() || !FileUtils::FileExists(qdc)) return false;
-  for (std::string line : fp_v2::QdcSerializer::readCommands(qdc)) {
-    line = StringUtils::trim(line);
-    if (StringUtils::startsWith(line, "set_region ")) return true;
+  for (const std::string& command : fp_v2::QdcSerializer::readCommands(qdc)) {
+    if (fp_v2::QdcSerializer::isSetRegionCommand(command)) return true;
   }
   return false;
 }
