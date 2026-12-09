@@ -2850,6 +2850,10 @@ bool CompilerOpenFPGA_ql::SynthPassHasOption(const std::filesystem::path& yosys,
       WarningMessage(yosys.string() + ": " + pass +
                      " has no -owner_table (an older synthesis plugin), so synthesis "
                      "writes no owner table.");
+    } else if (it->second.find("-owner_cut") == std::string::npos) {
+      WarningMessage(yosys.string() + ": " + pass +
+                     " has no -owner_cut (an older synthesis plugin), so a LUT can hold "
+                     "the logic of two instances and the owner table can name the wrong one.");
     }
   }
   return it->second.find(option) != std::string::npos;
@@ -13748,10 +13752,6 @@ std::unordered_map<int, CommandWrapperPtr> CompilerOpenFPGA_ql::getSynthesisComm
     yosys_options += " -owner_table " + FloorplanningPrefix() + "_atomsets.json";
     if (SynthPassHasOption(yosys_executable_path, synth_pass_name, "-owner_cut")) {
       yosys_options += " -owner_cut";
-    } else {
-      WarningMessage(yosys_executable_path.string() + ": " + synth_pass_name +
-                     " has no -owner_cut (an older synthesis plugin), so a LUT can hold "
-                     "the logic of two instances and the owner table can name the wrong one.");
     }
     if (m_useVerific && m_projManager->synthesisTool() != Synplify) {
       yosys_options += " -owner_front_end verific";
