@@ -92,6 +92,8 @@ class CompilerOpenFPGA_ql : public Compiler {
   std::filesystem::path getPostSynthNetFilePath() const;
   std::filesystem::path getPostSynthBlifFilePath() const;
   std::filesystem::path getDesignSourceNetlistPath() const;
+  // The netlist VPR reads, relative to the project directory VPR runs in.
+  std::string vprNetlistFile();
 
   void setCustomYosysScript(const std::string& script) { m_customYosysScript = script; }
   void OpenFpgaArchitectureFile(const std::filesystem::path& path) {
@@ -421,6 +423,9 @@ class CompilerOpenFPGA_ql : public Compiler {
   /// are registered; the default flow's <project>_constraints.xml is never
   /// touched.
   bool GenerateRelMacroConstraints(const std::string& netlistFile);
+  // The constraints file VPR reads for `netlistFile`, empty for none; nullopt when the
+  // relative-macro constraints cannot be generated.
+  std::optional<std::filesystem::path> vprConstraintsFile(const std::string& netlistFile);
   /// RPM-authoring project record, populated by the QL-extended
   /// `create_design <name> -rpm_ip -stub <f> ?-version v1_0?
   /// ?-catalog <dir>?` (a flag orthogonal to -type, which keeps meaning

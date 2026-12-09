@@ -89,6 +89,17 @@ class QLDeviceLayoutInfo {
   using PackedLayoutSource = std::function<std::string(const QLDeviceTarget& device_target)>;
   static void setPackedLayoutSource(PackedLayoutSource source);
 
+  // Packing() holds one between add_layout.py sizing the fabric and the pack on it.
+  // auto_device.log is then trusted as if Packing had succeeded, so a settings reload
+  // in that window does not remove the device_layout.json floorplanning needs.
+  class SizedInPackScope {
+   public:
+    SizedInPackScope() { s_sizedInPack = true; }
+    ~SizedInPackScope() { s_sizedInPack = false; }
+    SizedInPackScope(const SizedInPackScope&) = delete;
+    SizedInPackScope& operator=(const SizedInPackScope&) = delete;
+  };
+
   // auto_device.log names no device - it is just whatever Packing() last ran
   // add_layout.py for. Call before switching the current device: if the
   // switch is a real change (not just re-reading the same device's settings),
@@ -124,6 +135,8 @@ class QLDeviceLayoutInfo {
   // carry them.
   void resolvePackageFactsFromDeviceConfig(const QLDeviceTarget& device_target);
   void crossCheckAgainstDeviceVariantLayout(const QLDeviceTarget& device_target) const;
+
+  inline static bool s_sizedInPack = false;
 
   QLDeviceLayout m_layout;
   std::string m_error;
