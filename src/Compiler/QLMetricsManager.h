@@ -142,6 +142,8 @@ public:
   static void addParsedMetrics(std::vector<AuroraMetrics> metrics_list);
   // Sets found, string_value and value_units of one metric from its file's content.
   static void evaluateMetric(AuroraMetrics& metric, const std::string& content);
+  // Prints why a stat JSON gives no values (nullptr = file missing); false if unusable.
+  static bool checkStatJson(const std::string* content);
   bool isEmpty() const { return auroraMetricsSize() == 0; }
   // {"<stage>.<name>": value} for the given metrics, null for one not found;
   // what a consumer such as power reads (flow engine, REQ-122).

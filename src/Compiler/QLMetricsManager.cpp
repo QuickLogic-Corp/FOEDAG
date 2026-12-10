@@ -8,6 +8,7 @@
 #include "QLMetricsManager.h"
 
 #include <algorithm>
+#include <set>
 
 
 extern FOEDAG::Session* GlobalSession;
@@ -238,6 +239,9 @@ void evaluateRegexMetric(AuroraMetrics& metric, const std::string& content) {
     }
   } else if (metric.match_type == "first") {
     metric.found = std::regex_search(content, match, regex);
+  } else {
+    std::cout << "[metrics json] Unknown match_type for " << metric.stage << "." << metric.name << ": "
+              << metric.match_type << " (expected first or last)" << std::endl;
   }
   if (!metric.found) return;
   metric.string_value = match.str(1);
@@ -281,6 +285,25 @@ void evaluateStatJsonMetric(AuroraMetrics& metric, const std::string& content) {
 }
 
 }  // namespace
+
+bool QLMetricsManager::checkStatJson(const std::string* content) {
+  const char* mark_top = " A custom Yosys script must mark the top module, for example with `hierarchy -top`.";
+  std::string problem;
+  const nlohmann::json stat = content ? nlohmann::json::parse(*content, nullptr, false) : nlohmann::json();
+  if (!content || content->find_first_not_of(" \t\r\n") == std::string::npos) {
+    problem = std::string("synthesis stat JSON not found.") + mark_top;
+  } else if (stat.is_discarded() || !stat.is_object() || !stat.contains("modules") ||
+             !stat["modules"].is_object()) {
+    problem = "synthesis stat JSON not usable: it is not `stat -json` output.";
+  } else if (stat["modules"].size() != 1) {
+    problem = "synthesis stat JSON not usable: expected 1 module, found " +
+              std::to_string(stat["modules"].size()) + ".";
+    if (stat["modules"].empty()) problem += mark_top;
+  }
+  if (problem.empty()) return true;
+  std::cout << "[metrics json] " << problem << " Its metrics are reported as not found." << std::endl;
+  return false;
+}
 
 void QLMetricsManager::evaluateMetric(AuroraMetrics& metric, const std::string& content) {
   metric.found = false;
@@ -441,6 +464,15 @@ void QLMetricsManager::parseMetricsForAction(Compiler::Action action) {
     metric_file_content_map[metric.filename] = filecontent;
   }
   
+
+  // say once per file, not once per metric, why a stat JSON gives no values
+  std::set<std::string> stat_json_files;
+  for (const AuroraMetrics& metric: metrics_list) {
+    if (metric.source == "yosys_stat_json" && stat_json_files.insert(metric.filename).second) {
+      auto content = metric_file_content_map.find(metric.filename);
+      checkStatJson(content == metric_file_content_map.end() ? nullptr : &content->second);
+    }
+  }
 
   // step 2: obtain each metric's value from its file.
   for (AuroraMetrics& metric: metrics_list) {

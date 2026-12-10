@@ -199,3 +199,36 @@ TEST(QLMetricsManager, regex_units_and_misses) {
   QLMetricsManager::evaluateMetric(bad, "text");
   EXPECT_FALSE(bad.found);
 }
+
+TEST(QLMetricsManager, unusable_stat_json_says_why) {
+  const std::string missing_msg =
+      "synthesis stat JSON not found. A custom Yosys script must mark the top module";
+  testing::internal::CaptureStdout();
+  EXPECT_FALSE(QLMetricsManager::checkStatJson(nullptr));
+  EXPECT_NE(testing::internal::GetCapturedStdout().find(missing_msg), std::string::npos);
+
+  const std::string empty = "\n";
+  testing::internal::CaptureStdout();
+  EXPECT_FALSE(QLMetricsManager::checkStatJson(&empty));
+  EXPECT_NE(testing::internal::GetCapturedStdout().find(missing_msg), std::string::npos);
+
+  const std::string two = R"({"modules": {"\\top": {}, "\\sub": {}}})";
+  testing::internal::CaptureStdout();
+  EXPECT_FALSE(QLMetricsManager::checkStatJson(&two));
+  EXPECT_NE(testing::internal::GetCapturedStdout().find(
+                "synthesis stat JSON not usable: expected 1 module, found 2."),
+            std::string::npos);
+
+  const std::string good = kStatYosys070;
+  testing::internal::CaptureStdout();
+  EXPECT_TRUE(QLMetricsManager::checkStatJson(&good));
+  EXPECT_EQ(testing::internal::GetCapturedStdout(), "");
+}
+
+TEST(QLMetricsManager, unknown_match_type_says_why) {
+  AuroraMetrics odd = regexMetric("took ([0-9.]+)", "middle");
+  testing::internal::CaptureStdout();
+  QLMetricsManager::evaluateMetric(odd, "took 1.5");
+  EXPECT_NE(testing::internal::GetCapturedStdout().find("Unknown match_type for"), std::string::npos);
+  EXPECT_FALSE(odd.found);
+}
