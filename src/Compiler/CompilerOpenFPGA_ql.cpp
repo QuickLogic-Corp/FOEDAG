@@ -90,10 +90,10 @@
 #include "QLDeviceLayoutInfo.h"
 #include "QLSettingsManager.h"
 #include "QLMetricsManager.h"
-#include "FloorPlanning/QdcSerializer.h"
-#include "FloorPlanning/FloorplanChecker.h"
-#include "FloorPlanning/PackOverflow.h"
-#include "FloorPlanning/FloorplanningPaths.h"
+#include "FloorPlanning/v2/QdcSerializer.h"
+#include "FloorPlanning/v2/FloorplanChecker.h"
+#include "FloorPlanning/v2/PackOverflow.h"
+#include "FloorPlanning/v2/FloorplanningPaths.h"
 
 extern const char* foedag_version_number;
 extern const char* foedag_build_date;
@@ -480,7 +480,7 @@ bool CompilerOpenFPGA_ql::faultAfterTool(const std::string& stage) const {
   return true;
 }
 
-void CompilerOpenFPGA_ql::AfterCompileTask(Action /*action*/, bool ok) {
+void CompilerOpenFPGA_ql::AfterCompileTask(Action action, bool ok) {
   m_floorplanOutcome.reset();
   backend().taskFinished(ok);
   if (m_statusRefresh) {
@@ -2736,16 +2736,16 @@ bool CompilerOpenFPGA_ql::Analyze() {
 }
 
 std::string CompilerOpenFPGA_ql::FloorplanningPrefix() {
-  return fp::floorplanningPrefix(ProjManager()->projectName());
+  return fp_v2::floorplanningPrefix(ProjManager()->projectName());
 }
 
 std::filesystem::path CompilerOpenFPGA_ql::FloorplanningArtifact(const std::string& suffix) {
-  return fp::floorplanningArtifact(std::filesystem::path{ProjManager()->projectPath()},
+  return fp_v2::floorplanningArtifact(std::filesystem::path{ProjManager()->projectPath()},
                                    ProjManager()->projectName(), suffix);
 }
 
 std::filesystem::path CompilerOpenFPGA_ql::FloorplanningAtomsets() {
-  return fp::floorplanningArtifactOrBare(std::filesystem::path{ProjManager()->projectPath()},
+  return fp_v2::floorplanningArtifactOrBare(std::filesystem::path{ProjManager()->projectPath()},
                                          ProjManager()->projectName(), "atomsets.json");
 }
 
@@ -2833,25 +2833,30 @@ std::filesystem::path CompilerOpenFPGA_ql::SynthesisYosysExecutable() {
   return yosys_executable_path;
 }
 
-bool CompilerOpenFPGA_ql::SynthPassHasOwnerTable(const std::filesystem::path& yosys,
-                                                 const std::string& pass) {
+bool CompilerOpenFPGA_ql::SynthPassHasOption(const std::filesystem::path& yosys,
+                                             const std::string& pass,
+                                             const std::string& option) {
   const std::string key = yosys.string() + "\n" + pass;
-  auto it = m_ownerTableSupport.find(key);
-  if (it != m_ownerTableSupport.end()) return it->second;
-  std::ostringstream help;
-  const bool ran =
-      FileUtils::ExecuteSystemCommand(yosys.string(),
-                                      {"-Q", "-p", "plugin -i ql-qlf; help " + pass},
-                                      &help, 60000)
-          .code == 0;
-  const bool supported = ran && help.str().find("-owner_table") != std::string::npos;
-  if (!supported) {
-    WarningMessage(yosys.string() + ": " + pass +
-                   " has no -owner_table (an older synthesis plugin), so synthesis "
-                   "writes no owner table.");
+  auto it = m_synthPassHelp.find(key);
+  if (it == m_synthPassHelp.end()) {
+    std::ostringstream help;
+    const bool ran =
+        FileUtils::ExecuteSystemCommand(yosys.string(),
+                                        {"-Q", "-p", "plugin -i ql-qlf; help " + pass},
+                                        &help, 60000)
+            .code == 0;
+    it = m_synthPassHelp.emplace(key, ran ? help.str() : std::string()).first;
+    if (it->second.find("-owner_table") == std::string::npos) {
+      WarningMessage(yosys.string() + ": " + pass +
+                     " has no -owner_table (an older synthesis plugin), so synthesis "
+                     "writes no owner table.");
+    } else if (it->second.find("-owner_cut") == std::string::npos) {
+      WarningMessage(yosys.string() + ": " + pass +
+                     " has no -owner_cut (an older synthesis plugin), so a LUT can hold "
+                     "the logic of two instances and the owner table can name the wrong one.");
+    }
   }
-  m_ownerTableSupport[key] = supported;
-  return supported;
+  return it->second.find(option) != std::string::npos;
 }
 
 // [aurora2#1725 review F1] Once per compiler instance, not once per stage: all three
@@ -2908,18 +2913,79 @@ bool CompilerOpenFPGA_ql::RunValidateInstances() {
   return true;
 }
 
+std::string CompilerOpenFPGA_ql::SynthPassName() {
+#if defined (AURORA_YOSYS_SYNTH_PASS_NAME)
+// https://stackoverflow.com/questions/2751870/how-exactly-does-the-double-stringize-trick-work
+#define STRINGIZE2(s) #s
+#define STRINGIZE(s) STRINGIZE2(s)
+  return STRINGIZE(AURORA_YOSYS_SYNTH_PASS_NAME);
+#else
+  return "synth_quicklogic";
+#endif
+}
+
+bool CompilerOpenFPGA_ql::SynthesisCanWriteOwnerTable() {
+  // The pass refuses -owner_table without -blif, so a template line that passes the
+  // options without -blif gets none.
+  std::istringstream lines{GetYosysScriptTemplate()};
+  for (std::string line; std::getline(lines, line);) {
+    if (line.find("${YOSYS_OPTIONS}") != std::string::npos &&
+        line.find("-blif") == std::string::npos) {
+      return false;
+    }
+  }
+  const std::filesystem::path yosys = SynthesisYosysExecutable();
+  return !yosys.empty() && SynthPassHasOption(yosys, SynthPassName(), "-owner_table");
+}
+
+CompilerOpenFPGA_ql::OwnerTableState CompilerOpenFPGA_ql::ownerTableState() {
+  if (FileUtils::FileExists(FloorplanningAtomsets())) return OwnerTableState::Written;
+  if (!SynthesisCanWriteOwnerTable()) return OwnerTableState::Unsupported;
+  if (QdcIsVersion2()) return OwnerTableState::SynthesisOutdated;
+  return OwnerTableState::StandardMode;
+}
+
+bool CompilerOpenFPGA_ql::UseFloorplanningSynthesisFlow() {
+  return QdcIsVersion2();
+}
+
+bool CompilerOpenFPGA_ql::IsSynthesisFlowChanged() {
+  // The owner table on disk says which flow the last synthesis ran.
+  if (!FileUtils::FileExists(getPostSynthBlifFilePath())) return false;
+  return UseFloorplanningSynthesisFlow() !=
+         FileUtils::FileExists(FloorplanningAtomsets());
+}
+
+void CompilerOpenFPGA_ql::WarnSynthesisFlowChanged() {
+  const std::filesystem::path qdc = QLSettingsManager::getInstance()->getQDCFilePath();
+  std::error_code ec;
+  const bool hasQdc = !qdc.empty() && std::filesystem::file_size(qdc, ec) > 0 && !ec;
+  WarningMessage(UseFloorplanningSynthesisFlow()
+                     ? "The QDC file is now a Floorplanning v2 file, so synthesis must run again "
+                       "in floorplanning mode. Synthesis and the later steps are out of date."
+                     : std::string(hasQdc ? "The QDC file is a legacy (v1) file"
+                                          : "The project has no QDC file") +
+                           ", so synthesis must run again in standard mode, as in earlier "
+                           "Aurora releases. Synthesis and the later steps are out of date.");
+}
+
+bool CompilerOpenFPGA_ql::QdcIsVersion2() {
+  const std::filesystem::path qdc = QLSettingsManager::getInstance()->getQDCFilePath();
+  if (qdc.empty() || !FileUtils::FileExists(qdc)) return false;
+  return fp_v2::QdcSerializer::isVersion2(qdc);
+}
+
 bool CompilerOpenFPGA_ql::QdcHasSetRegion() {
   const std::filesystem::path qdc = QLSettingsManager::getInstance()->getQDCFilePath();
   if (qdc.empty() || !FileUtils::FileExists(qdc)) return false;
-  for (std::string line : fp::QdcSerializer::readCommands(qdc)) {
-    line = StringUtils::trim(line);
-    if (StringUtils::startsWith(line, "set_region ")) return true;
+  for (const std::string& command : fp_v2::QdcSerializer::readCommands(qdc)) {
+    if (fp_v2::QdcSerializer::isSetRegionCommand(command)) return true;
   }
   return false;
 }
 
 void CompilerOpenFPGA_ql::RunFloorplanningReports(FlowPoint reached) {
-  if (!m_floorplanningPanelOpen && !QdcHasSetRegion()) {
+  if (!m_floorplanningPanelOpen && !(QdcIsVersion2() && QdcHasSetRegion())) {
     // Not wanted: drop the last run's reports, so the panel never reads stale ones.
     if (reached == FlowPoint::Synthesis) {
       std::filesystem::remove(FloorplanningArtifact("validation.json"));
@@ -3204,6 +3270,10 @@ bool CompilerOpenFPGA_ql::Synthesize() {
   std::filesystem::remove(std::filesystem::path(ProjManager()->projectPath()) / "atomsets.json");
   std::filesystem::remove(FloorplanningArtifact("atomsets.json"));
 
+  Message(m_synthesisFloorplanningFlow
+              ? "Synthesis runs in floorplanning mode: it writes the owner table and maps "
+                "LUTs inside each RTL instance."
+              : "Synthesis runs in standard mode, as in earlier Aurora releases.");
   Message("Synthesis command: " + command->string());
   int status = ExecuteAndMonitorSystemCommand(command->string());
   CleanTempFiles();
@@ -4233,29 +4303,7 @@ CommandWrapperPtr CompilerOpenFPGA_ql::BaseVprCommand(QLDeviceTarget device_targ
     command->append(vpr_custom_options_string);
   }
 
-  std::string netlistFile;
-  switch (GetNetlistType()) {
-    case NetlistType::Verilog:
-      netlistFile = ProjManager()->projectName() + "_post_synth.v";
-      break;
-    case NetlistType::VHDL:
-      // Until we have a VHDL netlist reader in VPR
-      netlistFile = ProjManager()->projectName() + "_post_synth.v";
-      break;
-    case NetlistType::Edif:
-      netlistFile = ProjManager()->projectName() + "_post_synth.edif";
-      break;
-    case NetlistType::Blif:
-      netlistFile = ProjManager()->projectName() + "_post_synth.blif";
-      break;
-  }
-
-  if (const std::filesystem::path designNetlist = getDesignSourceNetlistPath();
-      !designNetlist.empty()) {
-    // VPR and OpenFPGA run with the project directory as their working directory.
-    netlistFile =
-        FileUtils::RelativeTo(designNetlist, ProjManager()->projectPath()).string();
-  }
+  const std::string netlistFile = vprNetlistFile();
 
   // QLDeviceTarget device_target = QLDeviceManager::getInstance()->getCurrentDeviceTarget();
 
@@ -4387,20 +4435,12 @@ CommandWrapperPtr CompilerOpenFPGA_ql::BaseVprCommand(QLDeviceTarget device_targ
   if (pack_without_floorplan) {
     // pack resolves the device geometry the IO constraints are made for
   } else if (s_describeOnly || GenerateIOFloorPlanConstraints()){
-    std::filesystem::path fp_constraint_filepath = ProjManager()->projectName() + "_constraints.xml";
-    std::filesystem::path fp_constraint_filepath_absolute = std::filesystem::path(ProjManager()->projectPath()) / fp_constraint_filepath;
-    PruneRelIpBlifs();
-    if (!m_relIpBlifs.empty()) {
-      // Relative-placement IPs registered: merge the relative-macro
-      // constraints (derived from the annotated netlist) with the IO
-      // constraints into a separate file. The default flow's
-      // <project>_constraints.xml is left untouched.
-      if (!s_describeOnly && !GenerateRelMacroConstraints(netlistFile)) {
-        return nullptr;
-      }
-      command->appendPath("--read_vpr_constraints", std::filesystem::path{ProjManager()->projectName() + "_rpm_constraints.xml"});
-    } else if (fs::exists(fp_constraint_filepath_absolute)) {
-      command->appendPath("--read_vpr_constraints", std::filesystem::path{ProjManager()->projectName() + "_constraints.xml"});
+    const std::optional<std::filesystem::path> constraints = vprConstraintsFile(netlistFile);
+    if (!constraints) {
+      return nullptr;
+    }
+    if (!constraints->empty()) {
+      command->appendPath("--read_vpr_constraints", *constraints);
     }
   }
   else { //IO floorplanning generation failed, must stop the flow
@@ -4420,6 +4460,43 @@ CommandWrapperPtr CompilerOpenFPGA_ql::BaseVprCommand(QLDeviceTarget device_targ
   }
 
   return command;
+}
+
+std::string CompilerOpenFPGA_ql::vprNetlistFile() {
+  if (const std::filesystem::path designNetlist = getDesignSourceNetlistPath();
+      !designNetlist.empty()) {
+    return FileUtils::RelativeTo(designNetlist, ProjManager()->projectPath()).string();
+  }
+  switch (GetNetlistType()) {
+    case NetlistType::Edif:
+      return ProjManager()->projectName() + "_post_synth.edif";
+    case NetlistType::Blif:
+      return ProjManager()->projectName() + "_post_synth.blif";
+    case NetlistType::Verilog:
+    case NetlistType::VHDL:  // VPR has no VHDL netlist reader
+    default:
+      return ProjManager()->projectName() + "_post_synth.v";
+  }
+}
+
+std::optional<std::filesystem::path> CompilerOpenFPGA_ql::vprConstraintsFile(
+    const std::string& netlistFile) {
+  PruneRelIpBlifs();
+  if (!m_relIpBlifs.empty()) {
+    // Relative-placement IPs registered: merge the relative-macro
+    // constraints (derived from the annotated netlist) with the IO
+    // constraints into a separate file. The default flow's
+    // <project>_constraints.xml is left untouched.
+    if (!s_describeOnly && !GenerateRelMacroConstraints(netlistFile)) {
+      return std::nullopt;
+    }
+    return std::filesystem::path{ProjManager()->projectName() + "_rpm_constraints.xml"};
+  }
+  const std::filesystem::path constraints{ProjManager()->projectName() + "_constraints.xml"};
+  if (fs::exists(std::filesystem::path(ProjManager()->projectPath()) / constraints)) {
+    return constraints;
+  }
+  return std::filesystem::path{};
 }
 
 #ifdef ENABLE_INCREMENTAL_COMPILATION_FOR_STA
@@ -4920,13 +4997,13 @@ void CompilerOpenFPGA_ql::reportPackOverflows() {
   const fs::path log = dir / "vpr_stdout.log";
   const fs::path constraints = dir / (ProjManager()->projectName() + "_constraints.xml");
   if (!fs::exists(log) || !fs::exists(constraints)) return;
-  const std::vector<fp::PackOverflow> overflows =
-      fp::findPackOverflows(readWholeFile(log), readWholeFile(constraints));
-  for (const fp::PackOverflow& overflow : overflows) {
-    ErrorMessage("Floor plan: " + fp::packOverflowMessage(overflow));
+  const std::vector<fp_v2::PackOverflow> overflows =
+      fp_v2::findPackOverflows(readWholeFile(log), readWholeFile(constraints));
+  for (const fp_v2::PackOverflow& overflow : overflows) {
+    ErrorMessage("Floor plan: " + fp_v2::packOverflowMessage(overflow));
   }
   if (!overflows.empty()) {
-    Message(fp::packOverflowNote());
+    Message(fp_v2::packOverflowNote());
   }
 }
 
@@ -4938,15 +5015,15 @@ void CompilerOpenFPGA_ql::reportUnplacedBlocks() {
   const fs::path net = dir / (ProjManager()->projectName() + "_post_synth.net");
   const fs::path constraints = dir / (ProjManager()->projectName() + "_constraints.xml");
   if (!fs::exists(log) || !fs::exists(net) || !fs::exists(constraints)) return;
-  const std::vector<fp::UnplacedBlock> blocks = fp::findUnplacedBlocks(
+  const std::vector<fp_v2::UnplacedBlock> blocks = fp_v2::findUnplacedBlocks(
       readWholeFile(log), readWholeFile(net), readWholeFile(constraints));
   bool constrained = false;
-  for (const fp::UnplacedBlock& block : blocks) {
-    ErrorMessage("Floor plan: " + fp::unplacedBlockMessage(block));
+  for (const fp_v2::UnplacedBlock& block : blocks) {
+    ErrorMessage("Floor plan: " + fp_v2::unplacedBlockMessage(block));
     constrained = constrained || !block.partitions.empty();
   }
   if (constrained) {
-    Message(fp::packOverflowNote());
+    Message(fp_v2::packOverflowNote());
   }
 }
 
@@ -5049,6 +5126,14 @@ CompilerOpenFPGA_ql::MaxChainLengthDecision CompilerOpenFPGA_ql::decideMaxChainL
 }
 
 
+bool CompilerOpenFPGA_ql::isVerificLibraryFile(const std::string& filename) {
+  static const std::regex simulation_or_macro_file(".*(_sim|_macros)\\.v", std::regex::icase);
+  static const std::regex dsp4_cell_file("QL_DSP4\\.v", std::regex::icase);
+  return std::regex_match(filename, simulation_or_macro_file) ||
+         std::regex_match(filename, dsp4_cell_file);
+}
+
+
 bool CompilerOpenFPGA_ql::Packing() {
 #ifndef DISABLE_COMPILER_TEMP_FILES_GUARD_WORKAROUND
   auto tmpFilesGuard = sg::make_scope_guard([this] {
@@ -5125,6 +5210,16 @@ bool CompilerOpenFPGA_ql::Packing() {
   // check if settings were loaded correctly before proceeding:
   if((QLSettingsManager::getInstance()->settings_json).empty()) {
     ErrorMessage("Project Settings JSON is missing, please check <project_name> and corresponding <project_name>.json exists: " + ProjManager()->projectName());
+    return false;
+  }
+
+  // A device whose config.json names a clock-region file that is not installed cannot
+  // be placed (see Placement()). Fail here already, so that the error is not hidden
+  // behind a packing failure of its own.
+  std::string regionError;
+  QLDeviceManager::getInstance()->deviceClockRegionFile(QLDeviceTarget(), &regionError);
+  if (!regionError.empty()) {
+    ErrorMessage("Clock-aware placement: " + regionError);
     return false;
   }
 
@@ -5971,6 +6066,26 @@ bool CompilerOpenFPGA_ql::Packing() {
     // custom vpr options carry a value, which is kept.
     if(command_rerun.find("--disable_pack_retries") == std::string::npos) {
       command_rerun = setVprOnOffOption(command_rerun, "--disable_pack_retries", false);
+    }
+
+    // add_layout.py has just sized the fabric, so the floorplan constraints can be made
+    // for it now. Without them the packer puts atoms of different partitions into one
+    // cluster, and placement rejects that cluster (aurora2#3070). The engine models
+    // floorplan after pack and keeps its own records, so it is left as it is.
+    if (!m_engineSelected && generate_layout_via_script && layoutResolvedInPack()) {
+      const QLDeviceLayoutInfo::SizedInPackScope sizedInPack;
+      QLDeviceLayoutInfo::refresh(current_device_target);
+      if (!GenerateIOFloorPlanConstraints()) {
+        return false;
+      }
+      const std::optional<std::filesystem::path> constraints =
+          vprConstraintsFile(vprNetlistFile());
+      if (!constraints) {
+        return false;
+      }
+      if (!constraints->empty()) {
+        command_rerun += " --read_vpr_constraints " + constraints->string();
+      }
     }
 
     std::ofstream ofs((std::filesystem::path(ProjManager()->projectPath()) /
@@ -9993,6 +10108,39 @@ bool CompilerOpenFPGA_ql::buildFloorplan(FloorplanJob& job) {
   std::filesystem::path filepath_fpga_io_map_xml;
   filepath_fpga_io_map_xml = QLDeviceManager::getInstance()->deviceOpenFPGAIOMapFile();
 
+  const bool qdcIsVersion2 = QdcIsVersion2();
+  if (!s_describeOnly) {
+    const std::filesystem::path qdc = QLSettingsManager::getInstance()->getQDCFilePath();
+    Message(qdcIsVersion2 ? "Floorplanning version: v2"
+            : (qdc.empty() || !FileUtils::FileExists(qdc))
+                ? "Floorplanning version: v1 (no QDC file)"
+                : "Floorplanning version: v1 (the QDC file has no \"# version 2.0\" line)");
+    if (!qdcIsVersion2 && !qdc.empty() && FileUtils::FileExists(qdc)) {
+      if (const auto line = fp_v2::QdcSerializer::versionLineOfALegacyFile(qdc)) {
+        WarningMessage("The QDC file is read as a legacy (v1) file, though a line in it looks "
+                       "like a version line (" + *line + "). Only a first line of exactly "
+                       "\"# version 2.0\" makes it a Floorplanning v2 file.");
+      }
+    }
+  }
+  if (!qdcIsVersion2) {
+    std::filesystem::path netlist_path = getPostSynthBlifFilePath();
+
+    if (!fs::exists(netlist_path)){
+      if (!s_describeOnly) {
+        ErrorMessage("Post Synthesis blif Was Not Found!\n");
+        ErrorMessage("Design " + ProjManager()->projectName() + " IO Floor Plan Generation Failed!\n");
+      }
+      return false;
+    }
+
+    // Only a QDC's set_region needs the netlist parsed; a status query on the GUI
+    // thread skips it otherwise.
+    if (!s_describeOnly || fs::exists(QLSettingsManager::getInstance()->getQDCFilePath())) {
+      m_blifParser.load(netlist_path);
+    }
+  }
+
   std::filesystem::path floor_planning_constraint_filepath = QLSettingsManager::getInstance()->getQDCFilePath();
 
   std::string region_groups_str = "";
@@ -10014,11 +10162,14 @@ bool CompilerOpenFPGA_ql::buildFloorplan(FloorplanJob& job) {
       std::vector<std::string> elements;
     };
     std::vector<RegionGroup> regionGroups;
+    std::unordered_map<std::string, std::unordered_set<std::string>> partitionMap;
 
-    std::vector<std::string> lines = fp::QdcSerializer::readCommands(floor_planning_constraint_filepath);
+    std::vector<std::string> lines = fp_v2::QdcSerializer::readCommands(floor_planning_constraint_filepath);
     for (std::string line: lines) {
       // [aurora2#1725] readCommands() returns comments as well as commands, so that saving
       // the .qdc cannot destroy them. They are not commands.
+      // The v1 reader cut a trailing comment off every command.
+      if (!qdcIsVersion2) line = line.substr(0, line.find('#'));
       line = StringUtils::trim(line);
       if (line.empty() || line[0] == '#') {
         continue;
@@ -10046,11 +10197,45 @@ bool CompilerOpenFPGA_ql::buildFloorplan(FloorplanJob& job) {
           }
         }
         signalName.clear();
+      } else if (token == "set_region" && !qdcIsVersion2) {
+        iss >> signalName;
+        std::vector<std::string> elements;
+        std::vector<std::string> patterns = StringUtils::tokenize(signalName, ",");
+        for (const std::string& pattern: patterns) {
+          std::vector<std::string> patternElements = m_blifParser.findMatchingNames(pattern);
+          if (patternElements.empty()) {
+            ErrorMessage("QDC file contains invalid hierarchy pattern '" + pattern + "' in line: " + line + "\n");
+            return false;
+          } else {
+            elements.push_back(pattern);
+          }
+        }
+
+        std::string partition;
+        iss >> partition;
+        bool hasPartition = !iss.fail();
+
+        std::string partitionName; // optional partitionName as last argument, to keep compatibility with old qdc format
+        iss >> partitionName;
+        bool hasPartitionName = !iss.fail();
+
+        if (hasPartition) {
+          StringUtils::toLower(partition);
+          std::string partitionKey = hasPartitionName ? partitionName + "|" + partition : partition;
+          if (partitionMap.find(partitionKey) == partitionMap.end()) {
+            partitionMap[partitionKey] = {};
+          }
+          for (const std::string& element: elements) {
+            partitionMap[partitionKey].insert(element);
+          }
+        }
+
+        signalName.clear();
       } else if (token == "set_region") {
         // [aurora2#1725] Read by the parser the panel and the batch checker use. Names go
         // through as written: generate_floorplanning.py resolves them against the owner
         // table, and refuses one that names nothing.
-        const std::optional<fp::SetRegionCommand> command = fp::QdcSerializer::parseSetRegion(line);
+        const std::optional<fp_v2::SetRegionCommand> command = fp_v2::QdcSerializer::parseSetRegion(line);
         if (!command) {
           ErrorMessage("Invalid set_region command: '" + line + "'. Expected set_region "
                        "<instances> <regions> [<partition name>].");
@@ -10089,6 +10274,9 @@ bool CompilerOpenFPGA_ql::buildFloorplan(FloorplanJob& job) {
                       StringUtils::join(group.regions, ",") + "|" +
                       StringUtils::join(group.elements, ",") + ";";
     }
+    for (const auto& [partition, patternsSet]: partitionMap) {
+      partitionStr += "partition:" + partition + "|" + StringUtils::toString(patternsSet) + ";";
+    }
 
     // Output results
     if (!leftStr.empty())
@@ -10114,10 +10302,10 @@ bool CompilerOpenFPGA_ql::buildFloorplan(FloorplanJob& job) {
   // Errors stop the compile here, matching the panel's own refusal to save such a .qdc:
   // failing at the point it is read names the offending partition far more usefully than
   // whatever the packer does with it later. Warnings are advisory and let it proceed.
-  if (!s_describeOnly && fs::exists(floor_planning_constraint_filepath)) {
-    fp::DeviceGrid::Issues issues;
+  if (!s_describeOnly && qdcIsVersion2 && fs::exists(floor_planning_constraint_filepath)) {
+    fp_v2::DeviceGrid::Issues issues;
     std::string checkError;
-    const bool checked = fp::FloorplanChecker::check(
+    const bool checked = fp_v2::FloorplanChecker::check(
         std::filesystem::path(ProjManager()->projectPath()),
         ProjManager()->projectName(),
         ProjManager()->DesignTopModule(),
@@ -10152,11 +10340,14 @@ bool CompilerOpenFPGA_ql::buildFloorplan(FloorplanJob& job) {
     }
   }
 
+  const std::filesystem::path generate_floorplanning_script =
+      qdcIsVersion2 ? std::filesystem::path("floorplanning") / "v2" / "generate_floorplanning.py"
+                    : std::filesystem::path("generate_floorplanning.py");
   std::filesystem::path generate_floorplanning_script_path =
-      InstalledScript(std::filesystem::path("generate_floorplanning.py"));
+      InstalledScript(generate_floorplanning_script);
   if (generate_floorplanning_script_path.empty()) {
-    ErrorMessage("Cannot locate scripts/generate_floorplanning.py in the "
-                 "installation. Floorplanning constraint generation failed!");
+    ErrorMessage("Cannot locate scripts/" + generate_floorplanning_script.generic_string() +
+                 " in the installation. Floorplanning constraint generation failed!");
     return false;
   }
       
@@ -10199,12 +10390,22 @@ bool CompilerOpenFPGA_ql::buildFloorplan(FloorplanJob& job) {
     const QLDeviceTarget current_device = device_manager->getCurrentDeviceTarget();
     const QLDeviceLayoutSettings layout_settings =
         device_manager->deviceLayoutSettings(current_device);
-    const bool deferred =
-        QLDeviceLayoutInfo::layoutIsResolvedDuringPacking(layout_settings, current_device);
-    if (deferred) {
+    if (QLDeviceLayoutInfo::layoutIsResolvedDuringPacking(layout_settings, current_device)) {
+      // A green Packing task has run add_layout.py, which must have reported the size.
+      // Skipping now would drop the QDC with exit 0 (aurora2#3063).
+      Task* packing_task = GetTaskManager() ? GetTaskManager()->task(PACKING) : nullptr;
+      if (!s_describeOnly && packing_task && packing_task->status() == TaskStatus::Success) {
+        ErrorMessage("Packing generated the device, but its fabric size is unknown: " +
+                     deviceLayoutFile.string() + " was not written from " +
+                     (std::filesystem::path(ProjManager()->projectPath()) / "auto_device.log")
+                         .string() +
+                     ". Cannot generate " +
+                     output_path.string() + ". IO Floor Plan Generation Failed!");
+        return false;
+      }
       // This path is also reached from FinishSynthesisScript() and
       // onQdcFileSaved()/onPcfFileSaved() - all of which run before Packing()
-      // has ever resolved an AUTO/RESOURCES device's geometry. Failing here
+      // has ever resolved the geometry of a device it sizes. Failing here
       // would make Packing() itself unreachable whenever a QDC/PCF file is
       // already present: Synthesis calls this on every run, this would always
       // fail for a device that has never been packed, and "run Packing first"
@@ -10213,9 +10414,9 @@ bool CompilerOpenFPGA_ql::buildFloorplan(FloorplanJob& job) {
       // written (see the pcf 'no set_clock' case above), and floorplanning
       // constraints simply regenerate once Packing has resolved the geometry.
       if (!s_describeOnly) {
-        WarningMessage("This device uses AUTO/RESOURCES layout sizing, so its fabric "
-                       "geometry is only known after Packing succeeds. Skipping IO "
-                       "Floor Plan Generation until then.");
+        WarningMessage("This device's fabric is sized during Packing, so its geometry is "
+                       "only known after Packing succeeds. Skipping IO Floor Plan "
+                       "Generation until then.");
       }
       job.deferred = true;
       return true;
@@ -10230,11 +10431,13 @@ bool CompilerOpenFPGA_ql::buildFloorplan(FloorplanJob& job) {
   args.push_back("--output_path");
   args.push_back(output_path.string());
   // VPR absorbs buffer LUTs unless the setting turns it off; the writer must not list them.
-  args.push_back("--absorb_buffer_luts");
-  args.push_back(QLSettingsManager::getStringValue("vpr", "netlist", "absorb_buffer_luts") ==
-                         "unchecked"
-                     ? "off"
-                     : "on");
+  if (qdcIsVersion2) {
+    args.push_back("--absorb_buffer_luts");
+    args.push_back(QLSettingsManager::getStringValue("vpr", "netlist", "absorb_buffer_luts") ==
+                           "unchecked"
+                       ? "off"
+                       : "on");
+  }
 
   if(fs::exists(pinTableFile)) {
     args.push_back("--pin_table_file");
@@ -10315,6 +10518,10 @@ bool CompilerOpenFPGA_ql::buildFloorplan(FloorplanJob& job) {
     job.removeBeforeRun.push_back(repack_constraints_out);
     job.removeBeforeRun.push_back(storedRepackConstraintsPath(ProjManager()->projectPath(),
                                                               ProjManager()->projectName()));
+  }
+  // The legacy writer leaves no manifest; a v2 run's would make the compliance check read it.
+  if (!qdcIsVersion2) {
+    job.removeBeforeRun.push_back(FloorplanningArtifact("constraints.manifest.json"));
   }
   if (!repack_constraints_private.empty()) {
     job.removeBeforeRun.push_back(repack_constraints_private);
@@ -12749,6 +12956,22 @@ long double CompilerOpenFPGA_ql::PowerEstimator_Leakage() {
 }
 #endif // LEGACY_POWER_CALCULATOR
 
+// Copies the device's Synplify constraint file into the project folder and returns the
+// .prj line that adds it. Returns an empty string when the device has no such file.
+static std::string copyDeviceFdcIntoProject(const std::filesystem::path& project_path,
+                                            const std::string& project_name,
+                                            std::filesystem::path& project_fdc_path,
+                                            std::error_code& copy_error) {
+  std::filesystem::path device_fdc_path = QLDeviceManager::getInstance()->deviceSynplifyFdcFile();
+  if (device_fdc_path.empty()) {
+    return std::string();
+  }
+  project_fdc_path = project_path / (project_name + ".fdc");
+  std::filesystem::copy_file(device_fdc_path, project_fdc_path,
+                             std::filesystem::copy_options::overwrite_existing, copy_error);
+  return "add_file -fpga_constraint " + FileUtils::AdjustPath(project_fdc_path.string());
+}
+
 std::unordered_map<int, CommandWrapperPtr> CompilerOpenFPGA_ql::getSynthesisCommands()
 {
   std::unordered_map<int, CommandWrapperPtr> commands;
@@ -12844,7 +13067,8 @@ std::unordered_map<int, CommandWrapperPtr> CompilerOpenFPGA_ql::getSynthesisComm
       std::string bram_type;
 
       json device_target_config_json;
-      if(QLDeviceManager::getInstance()->loadDeviceConfigJSON(current_device_target, device_target_config_json)) {
+      bool device_config_loaded = QLDeviceManager::getInstance()->loadDeviceConfigJSON(current_device_target, device_target_config_json);
+      if(device_config_loaded) {
           bram_type = device_target_config_json["BRAM_TYPE"].get<std::string>();
       }
       if(bram_type == "TDP" || bram_type == "TDP_ECC"){
@@ -12853,8 +13077,12 @@ std::unordered_map<int, CommandWrapperPtr> CompilerOpenFPGA_ql::getSynthesisComm
       else if (bram_type == "SDP" || bram_type == "SDP_ECC"){
         synplifyScript->apply("${SDP_BRAM_VALUE}", "1");
       }
+      else if (device_config_loaded && bram_type.empty()) {
+        // an empty BRAM_TYPE is valid: the device has no BRAM
+        synplifyScript->apply("${SDP_BRAM_VALUE}", "0");
+      }
       else{
-        ErrorMessage("BRAM_TYPE specified is not TDP, TDP_ECC, SDP, or SDP_ECC.");
+        ErrorMessage("BRAM_TYPE specified is not TDP, TDP_ECC, SDP, SDP_ECC, or empty (no BRAM).");
       }
 
       synplifyScript->apply("${DSP4_VALUE}", deviceHasDspV4(device_target_config_json) ? "1" : "0");
@@ -12914,6 +13142,17 @@ std::unordered_map<int, CommandWrapperPtr> CompilerOpenFPGA_ql::getSynthesisComm
       }
     } else {
        synplifyScript->apply("${READ_SDC_FILE}", std::string("# [skipped] read sdc as the synplify mode is area."));
+    }
+
+    std::filesystem::path project_fdc_path;
+    std::error_code fdc_copy_error;
+    synplifyScript->apply("${READ_FDC_FILE}",
+                          copyDeviceFdcIntoProject(ProjManager()->projectPath(), ProjManager()->projectName(),
+                                                   project_fdc_path, fdc_copy_error));
+    if (fdc_copy_error) {
+      ErrorMessage("Cannot copy the device Synplify constraint file: " + fdc_copy_error.message());
+    } else if (!project_fdc_path.empty()) {
+      synplifyScript->addFile(project_fdc_path);
     }
 
     std::string synplify_maxfan = QLSettingsManager::getInstance()->getStringValue("synplify", "general", "max_fan");
@@ -13012,7 +13251,9 @@ std::unordered_map<int, CommandWrapperPtr> CompilerOpenFPGA_ql::getSynthesisComm
   }
 
   // init synthesis script from the right location according to the selected device.
-  ScriptRendererPtr yosysScript = std::make_shared<ScriptRenderer>(GetYosysScriptTemplate());
+  // The cell counts for synthesis_metrics.rpt, taken last so they describe the final netlist.
+  ScriptRendererPtr yosysScript = std::make_shared<ScriptRenderer>(
+      GetYosysScriptTemplate() + "\n\ntee -q -o ${OUTPUT_SYNTH_STAT} stat -json A:top\n");
 
   m_useVerific = ResolveUseVerific();
  
@@ -13123,10 +13364,7 @@ std::unordered_map<int, CommandWrapperPtr> CompilerOpenFPGA_ql::getSynthesisComm
 
       for (std::filesystem::path yosys_module_path : yosys_modules_pathlist) {
 
-        std::string sim_verilog_pattern = ".*(_sim|_macros)\\.v";
-
-        if (std::regex_match(yosys_module_path.filename().string(),
-                            std::regex(sim_verilog_pattern, std::regex::icase))) {
+        if (isVerificLibraryFile(yosys_module_path.filename().string())) {
 
             fileList += std::string("verific -vlog2k -lib ") + 
                         yosys_module_path.string() +
@@ -13414,14 +13652,7 @@ std::unordered_map<int, CommandWrapperPtr> CompilerOpenFPGA_ql::getSynthesisComm
   
   yosysScript->apply("${PLUGIN_LOAD}", std::string("plugin -i ql-qlf"));
 
-#if defined (AURORA_YOSYS_SYNTH_PASS_NAME)
-// https://stackoverflow.com/questions/2751870/how-exactly-does-the-double-stringize-trick-work
-#define STRINGIZE2(s) #s
-#define STRINGIZE(s) STRINGIZE2(s)
-  const std::string synth_pass_name{STRINGIZE(AURORA_YOSYS_SYNTH_PASS_NAME)};
-#else
-  const std::string synth_pass_name{"synth_quicklogic"};
-#endif
+  const std::string synth_pass_name = SynthPassName();
   yosysScript->apply("${QL_SYNTH_PASS_NAME}", synth_pass_name);
 
   if (!ProjManager()->DesignTopModule().empty()) {
@@ -13646,21 +13877,13 @@ std::unordered_map<int, CommandWrapperPtr> CompilerOpenFPGA_ql::getSynthesisComm
   if (yosys_executable_path.empty()) return {};
 
   // [aurora2#1725] The owner table: which RTL instance owns each atom of the BLIF. The
-  // panel, the constraint writer and the checks all read it. The pass refuses -owner_table
-  // without -blif, so a template line that passes the options without -blif gets none.
-  bool options_with_blif = true;
-  {
-    std::istringstream lines{GetYosysScriptTemplate()};
-    for (std::string line; std::getline(lines, line);) {
-      if (line.find("${YOSYS_OPTIONS}") != std::string::npos &&
-          line.find("-blif") == std::string::npos) {
-        options_with_blif = false;
-      }
-    }
-  }
-  if (options_with_blif &&
-      SynthPassHasOwnerTable(yosys_executable_path, synth_pass_name)) {
+  // panel, the constraint writer and the checks all read it.
+  m_synthesisFloorplanningFlow = UseFloorplanningSynthesisFlow() && SynthesisCanWriteOwnerTable();
+  if (m_synthesisFloorplanningFlow) {
     yosys_options += " -owner_table " + FloorplanningPrefix() + "_atomsets.json";
+    if (SynthPassHasOption(yosys_executable_path, synth_pass_name, "-owner_cut")) {
+      yosys_options += " -owner_cut";
+    }
     if (m_useVerific && m_projManager->synthesisTool() != Synplify) {
       yosys_options += " -owner_front_end verific";
     }
@@ -13686,6 +13909,10 @@ std::unordered_map<int, CommandWrapperPtr> CompilerOpenFPGA_ql::getSynthesisComm
   std::filesystem::path output_edif_filepath{ProjManager()->projectName() + "_post_synth.edif"};
   yosysScript->apply("${OUTPUT_EDIF}", output_edif_filepath.string());
   yosysScript->addFile(output_edif_filepath);
+
+  std::filesystem::path output_synth_stat_filepath{ProjManager()->projectName() + "_synth_stat.json"};
+  yosysScript->apply("${OUTPUT_SYNTH_STAT}", output_synth_stat_filepath.string());
+  yosysScript->addFile(output_synth_stat_filepath);
 
   FinishSynthesisScript(yosysScript);
 
@@ -13783,6 +14010,18 @@ CommandWrapperPtr CompilerOpenFPGA_ql::getPackingCommand() {
 
   command->append("--pack");
   applyPnrOptions(*command);
+
+  if (!m_engineSelected && layoutResolvedInPack()) {
+    // Packing() gives the pack on the generated fabric the floorplan constraints made
+    // from these, after this command is built.
+    QLSettingsManager* settings = QLSettingsManager::getInstance();
+    for (const std::filesystem::path& source :
+         {settings->getQDCFilePath(), settings->getPCFFilePath()}) {
+      if (!source.empty()) {
+        command->addInputFile(source);
+      }
+    }
+  }
 
   if (m_engineSelected) {
     QLDeviceManager* devices = QLDeviceManager::getInstance();
@@ -14466,6 +14705,7 @@ bool CompilerOpenFPGA_ql::hasCompilationCache() const
 }
 
 void CompilerOpenFPGA_ql::onQdcFileSaved() {
+  if (IsSynthesisFlowChanged()) WarnSynthesisFlowChanged();
   // Floorplan is a stage of its own under the engine; a save only makes it stale.
   if (m_engineSelected) {
     invalidateTaskStatuses();

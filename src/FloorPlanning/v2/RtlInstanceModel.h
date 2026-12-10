@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace fp {
+namespace fp_v2 {
 
 // [aurora2#1725] The RTL instance tree the FloorPlanning panel shows, from the owner table
 // synthesis writes: the tree before flatten, so an instance synthesis deleted is still in it.
@@ -74,4 +74,4 @@ private:
     std::map<std::string, std::size_t> m_byPath;
 };
 
-}  // namespace fp
+}  // namespace fp_v2

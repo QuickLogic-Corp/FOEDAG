@@ -50,8 +50,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <iostream>
 #include <sstream>
 
-#include "FloorPlanning/DeviceGridDescriptor.h"
-#include "FloorPlanning/DeviceGridWidget.h"
+#include "FloorPlanning/v2/DeviceGridDescriptor.h"
+#include "FloorPlanning/v2/DeviceGridWidget.h"
 #include "GuiTestFramework/GuiMilestone.h"
 #include "GuiTestFramework/GuiTestCommands.h"
 #include "GuiTestFramework/GuiTestHub.h"
@@ -61,7 +61,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 using namespace FOEDAG;
 
 // FloorPlanning_test.cpp: a 32 x 32 grid with DSP and BRAM columns.
-fp::DeviceGridDescriptorPtr genTestDescriptor();
+fp_v2::DeviceGridDescriptorPtr genTestDescriptor();
 
 namespace {
 
@@ -691,7 +691,7 @@ void drag(QWidget *widget, const QPoint &from, const QPoint &to,
 // offset that gives the same point back. A drag that pans the view gives its
 // end from the press tile, since a replay places both ends before the drag.
 TEST_F(GuiRecorderTest, GridInputIsRecordedByTile) {
-  auto grid = add(new fp::DeviceGridWidget, "fpDeviceGrid");
+  auto grid = add(new fp_v2::DeviceGridWidget, "fpDeviceGrid");
   grid->setMinimumSize(800, 800);
   grid->constructTiles(genTestDescriptor());
   grid->createNewPartition("p1");

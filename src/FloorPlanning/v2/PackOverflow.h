@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 
-namespace fp {
+namespace fp_v2 {
 
 // [aurora2#1725] A partition VPR could not pack into its regions.
 struct PackOverflow {
@@ -44,4 +44,4 @@ std::string unplacedBlockMessage(const UnplacedBlock& block);
 // Why the floorplan check passed a region the packer or placer then could not fill.
 std::string packOverflowNote();
 
-}  // namespace fp
+}  // namespace fp_v2

@@ -41,6 +41,7 @@ set (CPP_LIST
     IPGenerator/IPGenerator_test.cpp
     IPGenerator/IPDialogBox_gui_test.cpp
     FloorPlanning/FloorPlanning_test.cpp
+    FloorPlanning/v2/FloorPlanning_test.cpp
     NewProject/source_grid_test.cpp
     Utils/sequential_map_test.cpp
     Utils/QtUtils_test.cpp
@@ -50,12 +51,14 @@ set (CPP_LIST
     Compiler/QLDeviceManager_test.cpp
     Compiler/QLDeviceLayoutInfo_test.cpp
     Compiler/QLDevicePath_test.cpp
+    Compiler/BlifParser_test.cpp
     Compiler/PackLayout_test.cpp
     Compiler/QLMetricsManager_test.cpp
     Compiler/EngineStatusRefresh_test.cpp
     Compiler/NoIncremental_test.cpp
     Compiler/CommandWrapper_test.cpp
     Compiler/TaskCompilationStateManager_test.cpp
+    Compiler/TaskManager_test.cpp
     Compiler/FlowEngineClient_test.cpp
     Compiler/EngineBackend_test.cpp
     Compiler/PrivateTempDir_test.cpp
@@ -65,6 +68,7 @@ set (CPP_LIST
     Compiler/ClockBinding_test.cpp
     Compiler/QtPlatformPlugin_test.cpp
     Compiler/DspChainLength_test.cpp
+    Compiler/VerificLibraryFile_test.cpp
     Main/EventLoopProbe_test.cpp
     Main/ReportView_gui_test.cpp
     ProjectFile/ProjectFileLoader_test.cpp
@@ -104,7 +108,8 @@ target_link_libraries(unittest PRIVATE
   gmock
   gtest_main
   pinassignment
-  floorplanningui
+  floorplanning
+  floorplanningui_v2
   newproject
   foedag
   foedagcore

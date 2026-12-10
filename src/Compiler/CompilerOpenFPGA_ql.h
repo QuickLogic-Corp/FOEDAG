@@ -32,6 +32,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <vector>
 #include <QString>
 
+#include "Compiler/BlifParser.h"
 #include "Compiler/Compiler.h"
 #include "Compiler/CommandWrapper.h"
 #include "Compiler/TaskCompilationStateManager.h"
@@ -91,6 +92,8 @@ class CompilerOpenFPGA_ql : public Compiler {
   std::filesystem::path getPostSynthNetFilePath() const;
   std::filesystem::path getPostSynthBlifFilePath() const;
   std::filesystem::path getDesignSourceNetlistPath() const;
+  // The netlist VPR reads, relative to the project directory VPR runs in.
+  std::string vprNetlistFile();
 
   void setCustomYosysScript(const std::string& script) { m_customYosysScript = script; }
   void OpenFpgaArchitectureFile(const std::filesystem::path& path) {
@@ -288,6 +291,9 @@ class CompilerOpenFPGA_ql : public Compiler {
                                                      bool script_has_option,
                                                      const std::string& synth_log_name);
 
+  // True for a device file that Verific reads as a library, so a design can instantiate its cells.
+  static bool isVerificLibraryFile(const std::string& filename);
+
   std::string ToUpper(std::string str);
   std::string ToLower(std::string str);
   
@@ -323,6 +329,14 @@ class CompilerOpenFPGA_ql : public Compiler {
   // while it is open, and on opening it writes whichever is missing.
   void setFloorplanningPanelOpen(bool open) { m_floorplanningPanelOpen = open; }
   void RefreshFloorplanningReports();
+  // [aurora2#3068] Why the panel has, or lacks, the owner table it needs.
+  enum class OwnerTableState {
+    Written,            // the last synthesis wrote it
+    Unsupported,        // this synthesis cannot write one (older plugin, no -blif)
+    SynthesisOutdated,  // the .qdc is v2, but synthesis ran before it was
+    StandardMode        // no v2 .qdc, so synthesis runs in standard mode
+  };
+  OwnerTableState ownerTableState();
 
   /// Register an annotated relative-placement IP netlist (via the
   /// `ip_add_to_design` Tcl command, either as an explicit .eblif/.blif path
@@ -409,6 +423,9 @@ class CompilerOpenFPGA_ql : public Compiler {
   /// are registered; the default flow's <project>_constraints.xml is never
   /// touched.
   bool GenerateRelMacroConstraints(const std::string& netlistFile);
+  // The constraints file VPR reads for `netlistFile`, empty for none; nullopt when the
+  // relative-macro constraints cannot be generated.
+  std::optional<std::filesystem::path> vprConstraintsFile(const std::string& netlistFile);
   /// RPM-authoring project record, populated by the QL-extended
   /// `create_design <name> -rpm_ip -stub <f> ?-version v1_0?
   /// ?-catalog <dir>?` (a flag orthogonal to -type, which keeps meaning
@@ -550,6 +567,8 @@ class CompilerOpenFPGA_ql : public Compiler {
 private:
   std::vector<std::filesystem::path> m_TempFileList;
   std::filesystem::path m_cryptdbPath;
+
+  BlifParser m_blifParser;
 
   /// Set only by the verific_parser Tcl command; unset means "not mentioned".
   std::optional<bool> m_useVerificFromTcl;
@@ -723,10 +742,11 @@ private:
 
   // [aurora2#1725] The yosys that runs synthesis: TabbyCAD's for Verific, else the bundled one.
   std::filesystem::path SynthesisYosysExecutable();
-  // [aurora2#1725] Whether that yosys's synthesis pass has -owner_table; probed once per binary,
-  // since an older plugin fails the whole run on an unknown option.
-  bool SynthPassHasOwnerTable(const std::filesystem::path& yosys, const std::string& pass);
-  std::map<std::string, bool> m_ownerTableSupport;
+  // [aurora2#1725] Whether that yosys's synthesis pass has an option (-owner_table, -owner_cut);
+  // its help is read once per binary, since an older plugin fails the whole run on an unknown option.
+  bool SynthPassHasOption(const std::filesystem::path& yosys, const std::string& pass,
+                          const std::string& option);
+  std::map<std::string, std::string> m_synthPassHelp;
 
   // [aurora2#1725 stage P7] resource reporting -- writes design_resources.json, the one
   // schema the FloorPlanning UI sizes regions against, via
@@ -741,8 +761,20 @@ private:
   // [aurora2#1725] The two reports above, only for a project that floorplans: its .qdc has a
   // set_region, or the Floor Planning panel is open.
   void RunFloorplanningReports(FlowPoint reached);
+  // A .qdc whose first line is "# version 2.0" takes the v2 flow; anything else is legacy.
+  bool QdcIsVersion2();
   bool QdcHasSetRegion();
   bool m_floorplanningPanelOpen = false;
+  // Synthesis writes the owner table only for a v2 .qdc; otherwise it is the legacy flow of
+  // 2026.3.
+  bool UseFloorplanningSynthesisFlow();
+  // Whether the last synthesis ran in the other flow, so it must run again.
+  bool IsSynthesisFlowChanged();
+  void WarnSynthesisFlowChanged();
+  // Whether the last synthesis command built runs the floorplanning flow (owner table).
+  bool m_synthesisFloorplanningFlow = false;
+  std::string SynthPassName();
+  bool SynthesisCanWriteOwnerTable();
 
   // [aurora2#1725 stage P7] False, with every failing atom on the console, when a listed
   // atom is not placed inside its partition's region; that fails placement.

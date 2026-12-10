@@ -562,6 +562,8 @@ public:
       m_temps[file.string()] = mask;
     }
   }
+  // An input no argument names whose changes must still rerun the task.
+  void addInputFile(const std::filesystem::path& file) { handlePath(file, ""); }
   // A per-process path an argument names that is neither an input nor an output:
   // the engine sees only its mask, so the key does not change between processes.
   void maskTemp(const std::filesystem::path& file, const std::string& mask) {

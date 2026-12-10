@@ -18,14 +18,12 @@ IssuesListWidget::IssuesListWidget(QWidget* parent)
 
     m_lbErrors = new QLabel("Errors:");
     m_lwErrors = new QListWidget;
-    m_lwErrors->setObjectName("fpErrors");
 
     layout->addWidget(m_lbErrors);
     layout->addWidget(m_lwErrors);
 
     m_lbWarnings = new QLabel("Warnings:");
     m_lwWarnings = new QListWidget;
-    m_lwWarnings->setObjectName("fpWarnings");
 
     layout->addWidget(m_lbWarnings);
     layout->addWidget(m_lwWarnings);

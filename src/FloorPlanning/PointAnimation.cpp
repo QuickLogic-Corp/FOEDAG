@@ -1,7 +1,5 @@
 #include "PointAnimation.h"
 
-#include <QCoreApplication>
-
 namespace fp {
 
 PointAnimation::PointAnimation(QObject* parent): QObject(parent)
@@ -11,10 +9,6 @@ PointAnimation::PointAnimation(QObject* parent): QObject(parent)
 
 void PointAnimation::start(const QPointF& currentPoint, const QPointF& targetPoint, int durationMs)
 {
-    if (qApp && qApp->property("disableAnimations").toBool()) {
-        setPoint(targetPoint);
-        return;
-    }
     if (!m_anim) {
         m_anim = new QPropertyAnimation(this, "point", this);
         m_anim->setEasingCurve(QEasingCurve::InOutCubic);

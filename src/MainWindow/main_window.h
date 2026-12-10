@@ -35,8 +35,12 @@ class QAction;
 class QLabel;
 class QProgressBar;
 class QStackedWidget;
+class QProcess;
 
 namespace fp {
+  class FloorPlanningWidget;
+}
+namespace fp_v2 {
   class FloorPlanningWidget;
 }
 namespace FOEDAG {
@@ -85,6 +89,12 @@ class MainWindow : public QMainWindow, public TopLevelInterface {
   void pinAssignmentActionTriggered();
   void pinAssignmentChanged();
   void ipConfiguratorActionTriggered();
+  void floorPlanningLegacyActionTriggered();
+  void closeFloorPlanningLegacy(bool deleteNow = false);
+  // Backs up a .qdc the other panel version wrote and warns; false when the backup failed.
+  bool backUpQdcOfOtherVersion(bool panelIsVersion2);
+  bool rewriteQdcForPanel(bool panelIsVersion2);
+  std::filesystem::path backUpQdc(const std::filesystem::path& qdc, bool fileIsVersion2);
   void floorPlanningActionTriggered();
 
   // [aurora2#1725 stage P7] Populate an ALREADY-CREATED FloorPlanning panel from the files
@@ -105,7 +115,7 @@ class MainWindow : public QMainWindow, public TopLevelInterface {
   void slotTabChanged(int index);
   void handleProjectOpened();
   void onShowWelcomePage(bool show);
-  void onRunProjectRequested(const QString& project);
+  void onOpenProjectRequested(const QString& project, bool run);
   void startProject(bool simulation);
   void onShowStopMessage(bool showStopCompilationMsg);
   void bitstreamEnable(bool enable);
@@ -139,7 +149,7 @@ class MainWindow : public QMainWindow, public TopLevelInterface {
 
  signals:
   void projectOpened();
-  void runProjectRequested(const QString& project);
+  void openProjectRequested(const QString& project, bool run);
 
  private: /* Menu bar builders */
   void updateViewMenu();
@@ -238,9 +248,19 @@ class MainWindow : public QMainWindow, public TopLevelInterface {
   QAction* simBitstreamAction = nullptr;
   QAction* defualtProjectPathAction = nullptr;
   QAction* pinPlannerPinNameAction = nullptr;
+  QAction* floorPlanningLegacyAction = nullptr;
   QAction* floorPlanningAction = nullptr;
 
-  fp::FloorPlanningWidget* m_floorPlanningWidget{nullptr};
+  fp::FloorPlanningWidget* m_floorPlanningLegacyWidget{nullptr};
+  QProcess* m_floorPlanningLegacyVpr{nullptr};
+  bool m_floorPlanningV2NoticeShown{false};
+  fp_v2::FloorPlanningWidget* m_floorPlanningWidget{nullptr};
+  // [aurora2#3068] A .qdc edited outside the panel can change the synthesis mode too.
+  std::string m_qdcFingerprint;
+  void rememberQdcFile();
+  bool refuseWhilePanelOpen(QWidget* openPanel, const QString& title,
+                            const QString& openPanelName);
+  void checkQdcFile();
   std::vector<std::pair<QAction*, QString>> m_recentProjectsActions;
   newProjectDialog* newProjdialog = nullptr;
   /* Tool bar objects */

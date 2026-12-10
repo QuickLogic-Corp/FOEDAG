@@ -5,7 +5,7 @@
 
 #include <memory>
 
-namespace fp {
+namespace fp_v2 {
 
 // Per-floorplan state: ID counters and what the netlist says about its atoms. Each DeviceGrid
 // owns one, so the batch checker's grid never resets or overwrites the open panel's
@@ -28,4 +28,4 @@ struct FloorplanContext {
 };
 using FloorplanContextPtr = std::shared_ptr<FloorplanContext>;
 
-}  // namespace fp
+}  // namespace fp_v2
