@@ -742,7 +742,7 @@ private:
 
   // [aurora2#1725] The yosys that runs synthesis: TabbyCAD's for Verific, else the bundled one.
   std::filesystem::path SynthesisYosysExecutable();
-  // [aurora2#1725] Whether that yosys's synthesis pass has an option (-owner_table);
+  // [aurora2#1725] Whether that yosys's synthesis pass has an option (-owner_table, -owner_cut);
   // its help is read once per binary, since an older plugin fails the whole run on an unknown option.
   bool SynthPassHasOption(const std::filesystem::path& yosys, const std::string& pass,
                           const std::string& option);
