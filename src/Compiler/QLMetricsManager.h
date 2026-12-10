@@ -32,8 +32,14 @@ class AuroraMetrics {
     std::string description;
     // type of expected value: string, integer, double
     std::string type;
-    // how to match the regex: first, last, add(int/double: addition, string: concatenation),
+    // how to match the regex: first or last
     std::string match_type;
+    // where the value comes from: empty = regex over a log, "yosys_stat_json" = `stat -json` output
+    std::string source;
+    // yosys_stat_json: a top-module field such as "num_memories"
+    std::string field;
+    // yosys_stat_json: regex over cell type names; the value is the sum of their counts
+    std::string cell_types;
     // value parsed from the file as string
     std::string string_value;
     // units of the value, if any
@@ -134,6 +140,10 @@ public:
   static int getIntValue(std::string stage, std::string name);
   static double getDoubleValue(std::string stage, std::string name);
   static void addParsedMetrics(std::vector<AuroraMetrics> metrics_list);
+  // Sets found, string_value and value_units of one metric from its file's content.
+  static void evaluateMetric(AuroraMetrics& metric, const std::string& content);
+  // Prints why a stat JSON gives no values (nullptr = file missing); false if unusable.
+  static bool checkStatJson(const std::string* content);
   bool isEmpty() const { return auroraMetricsSize() == 0; }
   // {"<stage>.<name>": value} for the given metrics, null for one not found;
   // what a consumer such as power reads (flow engine, REQ-122).

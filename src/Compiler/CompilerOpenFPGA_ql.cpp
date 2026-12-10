@@ -13251,7 +13251,9 @@ std::unordered_map<int, CommandWrapperPtr> CompilerOpenFPGA_ql::getSynthesisComm
   }
 
   // init synthesis script from the right location according to the selected device.
-  ScriptRendererPtr yosysScript = std::make_shared<ScriptRenderer>(GetYosysScriptTemplate());
+  // The cell counts for synthesis_metrics.rpt, taken last so they describe the final netlist.
+  ScriptRendererPtr yosysScript = std::make_shared<ScriptRenderer>(
+      GetYosysScriptTemplate() + "\n\ntee -q -o ${OUTPUT_SYNTH_STAT} stat -json A:top\n");
 
   m_useVerific = ResolveUseVerific();
  
@@ -13907,6 +13909,10 @@ std::unordered_map<int, CommandWrapperPtr> CompilerOpenFPGA_ql::getSynthesisComm
   std::filesystem::path output_edif_filepath{ProjManager()->projectName() + "_post_synth.edif"};
   yosysScript->apply("${OUTPUT_EDIF}", output_edif_filepath.string());
   yosysScript->addFile(output_edif_filepath);
+
+  std::filesystem::path output_synth_stat_filepath{ProjManager()->projectName() + "_synth_stat.json"};
+  yosysScript->apply("${OUTPUT_SYNTH_STAT}", output_synth_stat_filepath.string());
+  yosysScript->addFile(output_synth_stat_filepath);
 
   FinishSynthesisScript(yosysScript);
 

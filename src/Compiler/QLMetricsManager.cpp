@@ -8,6 +8,7 @@
 #include "QLMetricsManager.h"
 
 #include <algorithm>
+#include <set>
 
 
 extern FOEDAG::Session* GlobalSession;
@@ -219,6 +220,111 @@ bool QLMetricsManager::parseJSON() {
 }
 
 
+namespace {
+
+void evaluateRegexMetric(AuroraMetrics& metric, const std::string& content) {
+  std::regex regex;
+  try {
+    regex = std::regex(metric.regex, std::regex::ECMAScript);
+  } catch (const std::regex_error&) {
+    std::cout << "[metrics json] Bad regex for " << metric.stage << "." << metric.name << std::endl;
+    return;
+  }
+  std::smatch match;
+  if (metric.match_type == "last") {
+    for (auto it = std::sregex_iterator(content.begin(), content.end(), regex);
+         it != std::sregex_iterator(); ++it) {
+      match = *it;
+      metric.found = true;
+    }
+  } else if (metric.match_type == "first") {
+    metric.found = std::regex_search(content, match, regex);
+  } else {
+    std::cout << "[metrics json] Unknown match_type for " << metric.stage << "." << metric.name << ": "
+              << metric.match_type << " (expected first or last)" << std::endl;
+  }
+  if (!metric.found) return;
+  metric.string_value = match.str(1);
+  // an optional second capture group holds the units
+  if (regex.mark_count() == 2) metric.value_units = match.str(2);
+}
+
+// Reads the top module of `stat -json A:top`. Yosys 0.70 lists whitebox library
+// cells (flip-flops, adder_carry) as submodules: they are left out of num_cells
+// but are in num_cells_by_type, so counts come from num_cells_by_type.
+void evaluateStatJsonMetric(AuroraMetrics& metric, const std::string& content) {
+  const nlohmann::json stat = nlohmann::json::parse(content, nullptr, false);
+  if (stat.is_discarded() || !stat.is_object()) return;
+  auto modules = stat.find("modules");
+  if (modules == stat.end() || !modules->is_object() || modules->size() != 1) return;
+  const nlohmann::json& top = modules->begin().value();
+
+  if (!metric.cell_types.empty()) {
+    auto by_type = top.find("num_cells_by_type");
+    if (by_type == top.end() || !by_type->is_object()) return;
+    std::regex cell_types;
+    try {
+      cell_types = std::regex(metric.cell_types, std::regex::ECMAScript);
+    } catch (const std::regex_error&) {
+      std::cout << "[metrics json] Bad cell_types for " << metric.stage << "." << metric.name << std::endl;
+      return;
+    }
+    long long total = 0;
+    for (const auto& [type, count] : by_type->items()) {
+      if (count.is_number_integer() && std::regex_search(type, cell_types)) total += count.get<long long>();
+    }
+    metric.string_value = std::to_string(total);
+    metric.found = true;
+    return;
+  }
+
+  auto value = top.find(metric.field);
+  if (metric.field.empty() || value == top.end() || !value->is_number()) return;
+  metric.string_value = value->is_number_integer() ? std::to_string(value->get<long long>()) : value->dump();
+  metric.found = true;
+}
+
+}  // namespace
+
+bool QLMetricsManager::checkStatJson(const std::string* content) {
+  const char* mark_top = " A custom Yosys script must mark the top module, for example with `hierarchy -top`.";
+  std::string problem;
+  const nlohmann::json stat = content ? nlohmann::json::parse(*content, nullptr, false) : nlohmann::json();
+  if (!content || content->find_first_not_of(" \t\r\n") == std::string::npos) {
+    problem = std::string("synthesis stat JSON not found.") + mark_top;
+  } else if (stat.is_discarded() || !stat.is_object() || !stat.contains("modules") ||
+             !stat["modules"].is_object()) {
+    problem = "synthesis stat JSON not usable: it is not `stat -json` output.";
+  } else if (stat["modules"].size() != 1) {
+    problem = "synthesis stat JSON not usable: expected 1 module, found " +
+              std::to_string(stat["modules"].size()) + ".";
+    if (stat["modules"].empty()) problem += mark_top;
+  }
+  if (problem.empty()) return true;
+  std::cout << "[metrics json] " << problem << " Its metrics are reported as not found." << std::endl;
+  return false;
+}
+
+void QLMetricsManager::evaluateMetric(AuroraMetrics& metric, const std::string& content) {
+  metric.found = false;
+  metric.string_value.clear();
+  metric.value_units.clear();
+  if (metric.source.empty()) {
+    evaluateRegexMetric(metric, content);
+  } else if (metric.source == "yosys_stat_json") {
+    evaluateStatJsonMetric(metric, content);
+  } else {
+    std::cout << "[metrics json] Unknown source for " << metric.stage << "." << metric.name << ": "
+              << metric.source << std::endl;
+  }
+  if (metric.found) return;
+  if (metric.type == "string") {
+    metric.string_value = "not-available";
+  } else if (metric.type == "int" || metric.type == "double") {
+    metric.string_value = "0";
+  }
+}
+
 std::vector<AuroraMetrics> QLMetricsManager::buildMetricsListForAction(Compiler::Action action) {
 
   // create a metrics list for the current action
@@ -265,10 +371,13 @@ std::vector<AuroraMetrics> QLMetricsManager::buildMetricsListForAction(Compiler:
         else if(action == Compiler::Action::Routing)    { action_log_file = ROUTING_LOG;    }
         else if(action == Compiler::Action::Bitstream)  { action_log_file = BITSTREAM_LOG;  }
         metric.filename = std::regex_replace(metric.filename, std::regex("\\$\\{ACTION_LOG_FILE\\}"), action_log_file);
-        metric.regex = parameter_json["regex"];
-        metric.description = parameter_json["description"];
-        metric.type = parameter_json["type"];
-        metric.match_type = parameter_json["match_type"];
+        metric.regex = parameter_json.value("regex", "");
+        metric.description = parameter_json.value("description", "");
+        metric.type = parameter_json.value("type", "");
+        metric.match_type = parameter_json.value("match_type", "first");
+        metric.source = parameter_json.value("source", "");
+        metric.field = parameter_json.value("field", "");
+        metric.cell_types = parameter_json.value("cell_types", "");
 
         metrics_list.push_back(metric);
       }
@@ -356,82 +465,24 @@ void QLMetricsManager::parseMetricsForAction(Compiler::Action action) {
   }
   
 
-  // step 2: loop through each metric, use the regex to obtain the value and store it.
-  std::regex regex;
-  std::smatch smatches;
-  bool found;
+  // say once per file, not once per metric, why a stat JSON gives no values
+  std::set<std::string> stat_json_files;
+  for (const AuroraMetrics& metric: metrics_list) {
+    if (metric.source == "yosys_stat_json" && stat_json_files.insert(metric.filename).second) {
+      auto content = metric_file_content_map.find(metric.filename);
+      checkStatJson(content == metric_file_content_map.end() ? nullptr : &content->second);
+    }
+  }
 
-  // loop by reference, as we want to modify list item in-place
+  // step 2: obtain each metric's value from its file.
   for (AuroraMetrics& metric: metrics_list) {
-
-    metric.found = false; // init to false before parsing.
-
-    // std::cout << "\n" << std::endl;
-
-    // ignore metrics, whose file was not found:
-    if(!metric_file_content_map.count(metric.filename)) {
-      // std::cout << "skipping: " << metric.regex << ", as log file not found: " << metric.filename << std::endl;
+    metric.found = false;
+    // a metric whose file is missing stays not found, with an empty value
+    auto content = metric_file_content_map.find(metric.filename);
+    if (content == metric_file_content_map.end()) {
       continue;
     }
-
-    // std::cout << "name: " << metric.name << std::endl;
-    // std::cout << "regex: " << metric.regex << std::endl;
-    regex = std::regex(metric.regex, std::regex::ECMAScript);
-    found = std::regex_search ( metric_file_content_map[metric.filename], smatches, regex );
-
-    if(found) {
-
-      if(metric.match_type == "first") {
-
-          metric.string_value = smatches.str(1);
-          // std::cout << "metric.string_value: " << metric.string_value << std::endl;
-          if(regex.mark_count() == 2) {
-            // we expect to also have a "units" capture group at 2:
-            metric.value_units = smatches.str(2);
-          }
-          metric.found = true;
-      }
-      else if(metric.match_type == "last") {
-
-          // this is not the right way for last, we need to do repeated search till end.
-          // FIX IT.
-          metric.string_value = smatches.str(1);
-          // std::cout << "metric.string_value: " << metric.string_value << std::endl;
-          if(regex.mark_count() == 2) {
-            // we expect to also have a "units" capture group at 2:
-            metric.value_units = smatches.str(2);
-          }
-          metric.found = true;
-      }
-      // TODO: future, we can concat strings, or add all warnings to get total etc.
-      // else if(metric.match_type == "add") {
-      //
-      //     for(uint32_t i = 0; i < smatches.size(); i++) {
-      //       metric.string_value += smatches.str(i);
-      //     }
-      //     std::cout << "metric.string_value: " << metric.string_value << std::endl;
-      // }
-      else {
-        // unsupported match_type: only first, last
-        // std::cout << ">> metric match_type unsupported: " << metric.match_type << std::endl;
-      }
-    }
-    else {
-      // std::cout << ">> metric not found in logs: " << metric.regex << std::endl;
-      // if not found:
-      //    if string -> keep it empty?
-      //    if int -> make it 0
-      //    if double -> make it 0
-      if(metric.type == "string") {
-        metric.string_value = "not-available";
-      }
-      else if(metric.type == "int") {
-        metric.string_value = "0";
-      }
-      else if (metric.type == "double") {
-        metric.string_value = "0";
-      }
-    }
+    evaluateMetric(metric, content->second);
   }
 
   // output the parsed metrics into a file:
