@@ -36,6 +36,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QShortcut>
+#include <QTableWidget>
+#include <QWheelEvent>
 #include <QDockWidget>
 #include <QMainWindow>
 #include <QTabBar>
@@ -47,12 +50,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <iostream>
 #include <sstream>
 
+#include "FloorPlanning/v2/DeviceGridDescriptor.h"
+#include "FloorPlanning/v2/DeviceGridWidget.h"
 #include "GuiTestFramework/GuiMilestone.h"
+#include "GuiTestFramework/GuiTestCommands.h"
 #include "GuiTestFramework/GuiTestHub.h"
 #include "TextEditor/editor.h"
 #include "gtest/gtest.h"
 
 using namespace FOEDAG;
+
+// FloorPlanning_test.cpp: a 32 x 32 grid with DSP and BRAM columns.
+fp_v2::DeviceGridDescriptorPtr genTestDescriptor();
 
 namespace {
 
@@ -422,6 +431,21 @@ TEST_F(GuiRecorderTest, AmbiguousDialogButtonsUseTheirText) {
                            "gui_dialog button Cancel", "gui_dialog accept"}));
 }
 
+// A standard button is recorded by its Qt name, which replays on any desktop.
+TEST_F(GuiRecorderTest, ARelabelledStandardButtonIsRecordedByItsQtName) {
+  window.show();
+  record();
+
+  QMessageBox box{QMessageBox::Warning, "Warning", "Discard the changes?",
+                  QMessageBox::Discard | QMessageBox::Save | QMessageBox::Cancel,
+                  &window};
+  box.button(QMessageBox::Discard)->setText("Close without Saving");
+  box.setModal(true);
+  box.show();
+  QTest::mouseClick(box.button(QMessageBox::Discard), Qt::LeftButton);
+  EXPECT_EQ(lines(), join({"gui_dialog button Discard"}));
+}
+
 // Typing in the text editor is one gui_set_text with the final text; loading
 // the file is not recorded.
 TEST_F(GuiRecorderTest, EditorTypingIsOneSetText) {
@@ -643,4 +667,134 @@ TEST_F(GuiRecorderTest, UnnamedContextMenuItemIsRecordedByText) {
   QTest::mouseClick(menu, Qt::LeftButton, {},
                     menu->actionGeometry(logs).center());
   EXPECT_EQ(lines(), join({"gui_menu {View Logs}"}));
+}
+
+namespace {
+
+void sendMouse(QWidget *widget, QEvent::Type type, const QPoint &pos,
+               Qt::MouseButton button, Qt::MouseButtons buttons) {
+  QMouseEvent event{type, QPointF(pos), QPointF(widget->mapToGlobal(pos)),
+                    button, buttons, Qt::NoModifier};
+  QApplication::sendEvent(widget, &event);
+}
+
+void drag(QWidget *widget, const QPoint &from, const QPoint &to,
+          Qt::MouseButton button) {
+  sendMouse(widget, QEvent::MouseButtonPress, from, button, button);
+  sendMouse(widget, QEvent::MouseMove, to, Qt::NoButton, button);
+  sendMouse(widget, QEvent::MouseButtonRelease, to, button, Qt::NoButton);
+}
+
+}  // namespace
+
+// A point on a tile grid is recorded by its nearest tile, plus the pixel
+// offset that gives the same point back. A drag that pans the view gives its
+// end from the press tile, since a replay places both ends before the drag.
+TEST_F(GuiRecorderTest, GridInputIsRecordedByTile) {
+  auto grid = add(new fp_v2::DeviceGridWidget, "fpDeviceGrid");
+  grid->setMinimumSize(800, 800);
+  grid->constructTiles(genTestDescriptor());
+  grid->createNewPartition("p1");
+  window.show();
+  grid->zoomFit();
+  record();
+
+  const QPoint a = grid->tileRect(3, 4).center();
+  sendMouse(grid, QEvent::MouseButtonPress, a, Qt::LeftButton, Qt::LeftButton);
+  sendMouse(grid, QEvent::MouseButtonRelease, a, Qt::LeftButton, Qt::NoButton);
+  grid->setDrawRegionMode(true);
+  drag(grid, a, grid->tileRect(6, 2).center() + QPoint(2, -1), Qt::LeftButton);
+  const QPoint c = grid->tileRect(12, 12).center();
+  drag(grid, c, c + QPoint(40, -30), Qt::RightButton);
+  const QPoint d = grid->tileRect(12, 12).center();
+  QWheelEvent wheel{QPointF(d), QPointF(grid->mapToGlobal(d)), QPoint{},
+                    QPoint{0, 120}, Qt::NoButton, Qt::NoModifier,
+                    Qt::NoScrollPhase, false};
+  QApplication::sendEvent(grid, &wheel);
+
+  EXPECT_EQ(lines(),
+            join({"gui_click fpDeviceGrid -at [gui_fp_tile_pos 3 4]",
+                  "gui_drag fpDeviceGrid {*}[gui_fp_tile_pos 3 4] "
+                  "{*}[gui_fp_tile_pos 6 2 -offset {2 -1}]",
+                  "gui_drag fpDeviceGrid {*}[gui_fp_tile_pos 12 12] "
+                  "{*}[gui_fp_tile_pos 12 12 -offset {40 -30}] -button right",
+                  "gui_wheel fpDeviceGrid {*}[gui_fp_tile_pos 12 12] 1"}));
+}
+
+// A click on an item's checkbox, or with Ctrl held, does more than select it.
+TEST_F(GuiRecorderTest, CheckboxAndCtrlClicksOnItemsAreClicks) {
+  auto tree = add(new QTreeWidget, "rtlTree");
+  tree->setSelectionMode(QAbstractItemView::ExtendedSelection);
+  auto mul = new QTreeWidgetItem(tree, {"u_mul0"});
+  mul->setFlags(mul->flags() | Qt::ItemIsUserCheckable);
+  mul->setCheckState(0, Qt::Unchecked);
+  auto mem = new QTreeWidgetItem(tree, {"u_mem"});
+  window.show();
+  record();
+
+  QTest::mouseClick(tree->viewport(), Qt::LeftButton, {},
+                    checkIndicatorRect(tree, tree->model()->index(0, 0)).center());
+  QTest::mouseClick(tree->viewport(), Qt::LeftButton, Qt::ControlModifier,
+                    tree->visualItemRect(mem).center());
+  EXPECT_EQ(mul->checkState(0), Qt::Checked);
+  EXPECT_EQ(lines(), join({"gui_click rtlTree -item u_mul0 -check",
+                           "gui_click rtlTree -item u_mem -ctrl"}));
+}
+
+// A press on a tree item's arrow expands or collapses it. After the user
+// scrolls a tree, its next clicked item is scrolled to first.
+TEST_F(GuiRecorderTest, ArrowClicksAndScrollingBeforeAClickAreRecorded) {
+  auto tree = add(new QTreeWidget, "rtlTree");
+  tree->setFixedHeight(120);
+  auto top = new QTreeWidgetItem(tree, {"top"});
+  for (int i = 0; i < 40; ++i) new QTreeWidgetItem(top, {QString("u_%1").arg(i)});
+  window.show();
+  record();
+
+  const QModelIndex topIndex = tree->model()->index(0, 0);
+  QTest::mouseClick(tree->viewport(), Qt::LeftButton, {},
+                    branchIndicatorRect(tree, topIndex).center());
+  ASSERT_TRUE(tree->isExpanded(topIndex));
+  const QPoint middle = tree->viewport()->rect().center();
+  QWheelEvent wheel{QPointF(middle), QPointF(tree->viewport()->mapToGlobal(middle)),
+                    QPoint{}, QPoint{0, -1200}, Qt::NoButton, Qt::NoModifier,
+                    Qt::NoScrollPhase, false};
+  QApplication::sendEvent(tree->viewport(), &wheel);
+  QTreeWidgetItem *shown = tree->itemAt(middle);
+  ASSERT_NE(shown, nullptr);
+  ASSERT_NE(shown->text(0), "u_0");
+  QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, middle);
+  EXPECT_EQ(lines(), join({"gui_click rtlTree -item top -expand",
+                           "gui_scroll_to rtlTree " + shown->text(0),
+                           "gui_select rtlTree " + shown->text(0)}));
+}
+
+// Return is a gui_key where it does more than finish the text: in an item
+// view's in-place editor, and in a field that opts in. A shortcut is a gui_key
+// on its window.
+TEST_F(GuiRecorderTest, ReturnThatActsAndShortcutsAreKeys) {
+  auto table = add(new QTableWidget(1, 1), "partitions");
+  table->setItem(0, 0, new QTableWidgetItem("p1"));
+  auto find = add(new QLineEdit, "findAtom");
+  find->setProperty(kRecordReturnProperty, true);
+  QShortcut save{QKeySequence::Save, &window};
+  window.show();
+  window.activateWindow();
+  ASSERT_TRUE(QTest::qWaitForWindowActive(&window));
+  record();
+
+  table->editItem(table->item(0, 0));
+  auto editor = table->findChild<QLineEdit *>();
+  ASSERT_NE(editor, nullptr);
+  editor->setObjectName("nameEditor");
+  editor->clear();
+  QTest::keyClicks(editor, "p2");
+  QTest::keyClick(editor, Qt::Key_Return);
+  QTest::keyClicks(find, "mult");
+  QTest::keyClick(find, Qt::Key_Return);
+  QTest::keyClick(find, Qt::Key_S, Qt::ControlModifier);
+
+  EXPECT_EQ(lines(), join({"gui_set_text nameEditor p2", "gui_key nameEditor Return",
+                           "gui_set_text findAtom mult", "gui_key findAtom Return",
+                           "gui_key win Ctrl+S"}));
 }

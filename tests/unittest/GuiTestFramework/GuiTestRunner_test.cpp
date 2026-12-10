@@ -37,6 +37,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -453,6 +454,65 @@ TEST(GuiTestCommands, RightClickRequestsContextMenu) {
 // of a command that spans several), marks the next one, lists each line's
 // screenshots, and is no test target.
 // gui_select refuses a -column that is not a column number.
+// A tree item is clicked as a user can: its parents expanded with their
+// arrows, and the view scrolled to it, before it is selected.
+// A desktop may relabel a standard button, as GNOME does Discard.
+TEST(GuiTestCommands, AStandardDialogButtonIsFoundByItsQtName) {
+  QMessageBox box{QMessageBox::Warning, "Warning", "Discard the changes?",
+                  QMessageBox::Discard | QMessageBox::Cancel};
+  box.button(QMessageBox::Discard)->setText("Close without Saving");
+  box.setModal(true);
+  box.show();
+
+  Tcl_Interp *interp = Tcl_CreateInterp();
+  registerGuiTestCommands(interp);
+  ASSERT_EQ(Tcl_Eval(interp, "gui_dialog button Discard"), TCL_OK)
+      << Tcl_GetStringResult(interp);
+  EXPECT_EQ(box.clickedButton(), box.button(QMessageBox::Discard));
+  Tcl_DeleteInterp(interp);
+}
+
+TEST(GuiTestCommands, ATreeItemMustBeExpandedAndScrolledToFirst) {
+  QTreeWidget tree;
+  tree.setObjectName("rtlTree");
+  tree.setFixedHeight(120);
+  auto top = new QTreeWidgetItem(&tree, {"top"});
+  for (int i = 0; i < 40; ++i) new QTreeWidgetItem(top, {QString("u_%1").arg(i)});
+  tree.show();
+
+  Tcl_Interp *interp = Tcl_CreateInterp();
+  registerGuiTestCommands(interp);
+  auto run = [&](const char *command) {
+    const int rc = Tcl_Eval(interp, command);
+    return std::make_pair(rc, std::string(Tcl_GetStringResult(interp)));
+  };
+  EXPECT_EQ(run("gui_select rtlTree u_39"),
+            std::make_pair(int(TCL_ERROR),
+                           std::string("gui_select rtlTree: item 'u_39' is inside "
+                                       "collapsed 'top'; expand it first with "
+                                       "gui_click rtlTree -item top -expand")));
+  EXPECT_EQ(run("gui_scroll_to rtlTree u_39").first, TCL_ERROR);
+  EXPECT_FALSE(top->isExpanded()) << "gui_scroll_to expands nothing";
+  ASSERT_EQ(run("gui_click rtlTree -item top -expand").first, TCL_OK)
+      << Tcl_GetStringResult(interp);
+  EXPECT_TRUE(top->isExpanded());
+  EXPECT_EQ(run("gui_click rtlTree -item top -expand").second,
+            "gui_click rtlTree: item 'top' is already expanded");
+  EXPECT_EQ(run("gui_select rtlTree u_39").second,
+            "gui_select rtlTree: item 'u_39' is scrolled out of view; scroll to "
+            "it first with gui_scroll_to rtlTree u_39");
+  ASSERT_EQ(run("gui_scroll_to rtlTree u_39").first, TCL_OK)
+      << Tcl_GetStringResult(interp);
+  ASSERT_EQ(run("gui_select rtlTree u_39").first, TCL_OK)
+      << Tcl_GetStringResult(interp);
+  EXPECT_EQ(tree.currentItem()->text(0), "u_39");
+  ASSERT_EQ(run("gui_scroll_to rtlTree top").first, TCL_OK);
+  ASSERT_EQ(run("gui_click rtlTree -item top -collapse").first, TCL_OK)
+      << Tcl_GetStringResult(interp);
+  EXPECT_FALSE(top->isExpanded());
+  Tcl_DeleteInterp(interp);
+}
+
 TEST(GuiTestCommands, SelectRefusesABadColumn) {
   Tcl_Interp *interp = Tcl_CreateInterp();
   registerGuiTestCommands(interp);
@@ -461,6 +521,35 @@ TEST(GuiTestCommands, SelectRefusesABadColumn) {
     EXPECT_EQ(Tcl_Eval(interp, command.c_str()), TCL_ERROR) << column;
     EXPECT_STREQ(Tcl_GetStringResult(interp),
                  "gui_select tree: -column expects a column number");
+  }
+  Tcl_DeleteInterp(interp);
+}
+
+// The commands Floorplanning scenarios use refuse bad arguments before they
+// look for a widget.
+TEST(GuiTestCommands, FloorplanCommandsRefuseBadArguments) {
+  Tcl_Interp *interp = Tcl_CreateInterp();
+  registerGuiTestCommands(interp);
+  const std::pair<const char *, const char *> cases[] = {
+      {"gui_fp_tile_pos 1 2 -offset {1}",
+       "gui_fp_tile_pos: -offset takes {dx dy}, in pixels"},
+      {"gui_fp_tile_pos 1 2 -rect -offset {1 1}",
+       "usage: gui_fp_tile_pos <x> <y> [-rect | -offset {dx dy}]"},
+      {"gui_fp_tile_pos a 2", "gui_fp_tile_pos: x and y must be integers"},
+      {"gui_key grid NoSuchKey", "gui_key grid: 'NoSuchKey' is not one key"},
+      {"gui_scroll_to tree", "usage: gui_scroll_to <objName> <itemText>"},
+      {"gui_click tree -item top -expand -double",
+       "gui_click tree: -expand and -collapse are for a single left click on an "
+       "-item"},
+      {"gui_wheel grid 1 2 x", "gui_wheel grid: x, y and steps must be integers"},
+      {"gui_drag grid 1 2 3 4 -button middle",
+       "gui_drag grid: -button must be left or right"},
+      {"gui_click tree -check", "gui_click tree: -check is for a single left "
+                                "click on an -item"},
+  };
+  for (const auto &[command, message] : cases) {
+    EXPECT_EQ(Tcl_Eval(interp, command), TCL_ERROR) << command;
+    EXPECT_STREQ(Tcl_GetStringResult(interp), message) << command;
   }
   Tcl_DeleteInterp(interp);
 }

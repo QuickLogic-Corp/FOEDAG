@@ -83,6 +83,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "Compiler/QLSettingsManager.h"
 #include <QDateTime>
 
+#include "GuiTestFramework/GuiTestMode.h"
 #include "FloorPlanning/FloorPlanningWidget.h"
 #include "FloorPlanning/SynthResourceExtractor.h"
 #include "FloorPlanning/v2/AtomSets.h"
@@ -3227,6 +3228,7 @@ void MainWindow::floorPlanningActionTriggered()
     }
 
 
+    FOEDAG::GuiTestMode::fixWindowSize(m_floorPlanningWidget);
     m_floorPlanningWidget->show();
 
   } else {
