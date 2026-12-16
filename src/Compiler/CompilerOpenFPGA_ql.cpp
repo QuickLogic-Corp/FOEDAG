@@ -6083,11 +6083,13 @@ bool CompilerOpenFPGA_ql::Packing() {
       if (!constraints) {
         return false;
       }
-      // The copied command may already pass a constraints file: with relative
-      // placement IPs the first pack reads <project>_rpm_constraints.xml. vpr refuses
-      // an option given twice, so the file made for the sized fabric replaces it.
-      command_rerun = removeVprOption(command_rerun, "--read_vpr_constraints");
       if (!constraints->empty()) {
+        // The copied command may already pass a constraints file: with relative
+        // placement IPs the first pack reads <project>_rpm_constraints.xml. vpr
+        // refuses an option given twice, so the file made for the sized fabric
+        // replaces it. With no file to add, the command is left as it is, so a
+        // file passed through the pack custom vpr options still reaches vpr.
+        command_rerun = removeVprOption(command_rerun, "--read_vpr_constraints");
         command_rerun += " --read_vpr_constraints " + constraints->string();
       }
     }
