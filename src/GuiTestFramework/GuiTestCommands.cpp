@@ -1442,7 +1442,7 @@ bool writeImage(const QImage &image, const QString &path) {
 
 int guiScreenshot(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
   const char *usage =
-      "usage: gui_screenshot <scenario>/<step> [-widget objName | -dialog] "
+      "usage: gui_screenshot [<folder>/...]<scenario>/<step> [-widget objName | -dialog] "
       "[-mask objName [-keep-columns n | -keep-lines regexp] ...]";
   QString id;
   QString widgetName;
@@ -1485,7 +1485,7 @@ int guiScreenshot(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
     }
   }
   const QStringList parts = id.split('/');
-  if (parts.size() != 2 || parts[0].isEmpty() || parts[1].isEmpty() ||
+  if (parts.size() < 2 || parts.contains(QString{}) ||
       id.contains("..") || (dialog && !widgetName.isEmpty()))
     return fail(interp, usage);
   const QString what = "gui_screenshot " + id;

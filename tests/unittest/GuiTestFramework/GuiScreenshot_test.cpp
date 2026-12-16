@@ -540,6 +540,37 @@ TEST(GuiScreenshot, RepeatableBytes) {
   Tcl_DeleteInterp(interp);
 }
 
+// U-026: folders before <scenario>/<step> become folders of the golden.
+TEST(GuiScreenshot, NestedFolders) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  auto clearEnv = sg::make_scope_guard([] { clearFrameworkEnv(); });
+  qputenv("GUI_TEST_FRAMEWORK_GOLDEN_DIR", (dir.path() + "/golden").toUtf8());
+  qputenv("GUI_TEST_FRAMEWORK_ARTIFACT_DIR", (dir.path() + "/out").toUtf8());
+  qputenv("GUI_TEST_FRAMEWORK_GOLDEN", "update");
+  Tcl_Interp *interp = Tcl_CreateInterp();
+  registerGuiTestCommands(interp);
+  QLabel label{"nested"};
+  label.setObjectName("u026Label");
+  label.setFixedSize(120, 30);
+  label.show();
+  ASSERT_TRUE(QTest::qWaitForWindowExposed(&label));
+
+  ASSERT_EQ(Tcl_Eval(interp, "gui_screenshot a/v2/s/x -widget u026Label"), TCL_OK)
+      << Tcl_GetStringResult(interp);
+  EXPECT_TRUE(QFile::exists(dir.path() + "/golden/" + platformDir() + "/a/v2/s/x.png"));
+  qunsetenv("GUI_TEST_FRAMEWORK_GOLDEN");
+  EXPECT_EQ(Tcl_Eval(interp, "gui_screenshot a/v2/s/x -widget u026Label"), TCL_OK)
+      << Tcl_GetStringResult(interp);
+
+  for (const char *id : {"x", "/s/x", "a//x", "s/x/", "a/../x"}) {
+    const std::string command = std::string{"gui_screenshot "} + id + " -widget u026Label";
+    EXPECT_EQ(Tcl_Eval(interp, command.c_str()), TCL_ERROR) << id;
+  }
+
+  Tcl_DeleteInterp(interp);
+}
+
 // -dialog shoots the whole modal dialog, which a static QMessageBox leaves unnamed.
 TEST(GuiScreenshot, ModalDialog) {
   QTemporaryDir dir;

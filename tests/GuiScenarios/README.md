@@ -75,12 +75,13 @@ the recorder writes them: one command per line, Tcl list quoting, and
 
 ## Screenshots
 
-`gui_screenshot <scenario>/<step> [-widget <objName> | -dialog] [-mask <objName> ...]`
+`gui_screenshot [<folder>/...]<scenario>/<step> [-widget <objName> | -dialog] [-mask <objName> ...]`
 captures the widget, the open modal dialog with `-dialog`, or the main window. It
 waits until the widget stops repainting, saves the capture under
 `<run dir>/screenshots/` (or `GUI_TEST_FRAMEWORK_ARTIFACT_DIR`), and compares it
 with `golden/<platform>/<scenario>/<step>.png`. Masked widgets are blanked in
-both images. An optional `<step>.json` next to the golden sets
+both images. Folders before `<scenario>` group goldens, as in
+`floorplanning/v2/floorplan_edit/01_opened`. An optional `<step>.json` next to the golden sets
 `{"tol": 0, "max_diff_pixels": 0, "masks": [[x, y, w, h]]}`. A mismatch fails
 the run and writes `<step>.diff.png`: golden, capture and difference side by
 side. With `"report_only": true` the step is still compared and its triptych
