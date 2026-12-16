@@ -12,16 +12,14 @@ set (SRC_H_LIST
     json.hpp
 )
 
-add_custom_target(nlohmann_json DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/../../include/nlohmann_json/json.hpp)
+# Copied at configure time: many targets include this header without depending on
+# nlohmann_json, so a build-time copy could run after they compile.
+configure_file(${PROJECT_SOURCE_DIR}/json.hpp
+               ${CMAKE_CURRENT_BINARY_DIR}/../../include/nlohmann_json/json.hpp
+               COPYONLY)
 
-add_custom_command(
-  OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/../../include/nlohmann_json/json.hpp
-  COMMAND echo "       Copying ${CMAKE_CURRENT_BINARY_DIR}/../../include/nlohmann_json/json.hpp"
-  COMMAND ${CMAKE_COMMAND} -E copy
-          ${PROJECT_SOURCE_DIR}/json.hpp
-          ${CMAKE_CURRENT_BINARY_DIR}/../../include/nlohmann_json/json.hpp
-  DEPENDS ${PROJECT_SOURCE_DIR}/json.hpp
-)
+# Kept for the existing add_dependencies() on it.
+add_custom_target(nlohmann_json)
 
 install(
    FILES ${PROJECT_SOURCE_DIR}/json.hpp
