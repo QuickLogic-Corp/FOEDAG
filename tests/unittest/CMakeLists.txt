@@ -67,6 +67,7 @@ set (CPP_LIST
     Compiler/EncryptedCopy_test.cpp
     Compiler/ClockBinding_test.cpp
     Compiler/QtPlatformPlugin_test.cpp
+    Compiler/VprRenderer_test.cpp
     Compiler/DspChainLength_test.cpp
     Compiler/VerificLibraryFile_test.cpp
     Main/EventLoopProbe_test.cpp
