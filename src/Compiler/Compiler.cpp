@@ -2755,6 +2755,24 @@ bool Compiler::IsVprGuiCommand(const std::string& command) {
   return false;
 }
 
+std::string Compiler::applyVprRenderer(const std::string& command) const {
+  const std::string renderer =
+      qEnvironmentVariable("AURORA_VPR_RENDERER").toStdString();
+  if (renderer.empty() || !IsVprGuiCommand(command)) return command;
+  // VPR rejects a repeated option.
+  std::istringstream tokens(command);
+  std::string token;
+  while (tokens >> token) {
+    if (token == "--renderer") return command;
+  }
+  if (renderer != "immediate" && renderer != "deferred" && renderer != "rhi") {
+    WarningMessage("AURORA_VPR_RENDERER=" + renderer +
+                   " is ignored: expected immediate, deferred or rhi");
+    return command;
+  }
+  return command + " --renderer " + renderer;
+}
+
 // With --disp off, VPR switches Qt to offscreen only if QT_QPA_PLATFORM is
 // unset. The bin/aurora wrapper exports xcb whenever DISPLAY is set, which
 // blocks that, so VPR aborts when no X server is reachable. Set the platform
@@ -2765,7 +2783,8 @@ int Compiler::ExecuteAndMonitorQtApplication(const std::string& command,
                                              bool appendLog) {
   const std::string platform = getQtPlatformPluginFor(gui);
   if (!platform.empty()) m_environmentVariableMap["QT_QPA_PLATFORM"] = platform;
-  const int status = ExecuteAndMonitorSystemCommand(command, logFile, appendLog);
+  const int status = ExecuteAndMonitorSystemCommand(applyVprRenderer(command),
+                                                    logFile, appendLog);
   m_environmentVariableMap.erase("QT_QPA_PLATFORM");
   return status;
 }

@@ -308,6 +308,8 @@ class Compiler {
   static std::string getQtPlatformPluginFor(bool gui);
   /// VPR shows its GUI only with --disp on.
   static bool IsVprGuiCommand(const std::string& command);
+  /// Adds --renderer from AURORA_VPR_RENDERER to a VPR GUI command without one.
+  std::string applyVprRenderer(const std::string& command) const;
 
  protected:
   /* Methods that can be customized for each new compiler flow */
