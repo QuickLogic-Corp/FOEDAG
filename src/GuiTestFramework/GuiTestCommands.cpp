@@ -644,12 +644,15 @@ static QString inCollapsed(QAbstractItemView *view, const QModelIndex &index,
 }
 
 // Why a user could not click `index` now, or empty: a collapsed parent hides
-// it, or it is scrolled out of the view.
+// it, the row is hidden, or it is scrolled out of the view.
 static QString itemNotShown(QAbstractItemView *view, const QModelIndex &index,
                             const QString &command, const QString &name) {
   const QString item = index.data().toString();
   if (QString why = inCollapsed(view, index, command, name); !why.isEmpty())
     return why;
+  // A hidden row's rect is empty, and its centre (0,0) is inside the view.
+  if (view->visualRect(index).isEmpty())
+    return QString("%1 %2: item '%3' is hidden").arg(command, name, item);
   if (!view->viewport()->rect().contains(view->visualRect(index).center()))
     return QString("%1 %2: item '%3' is scrolled out of view; scroll to it "
                    "first with gui_scroll_to %2 %3")

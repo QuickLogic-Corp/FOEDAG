@@ -513,6 +513,31 @@ TEST(GuiTestCommands, ATreeItemMustBeExpandedAndScrolledToFirst) {
   Tcl_DeleteInterp(interp);
 }
 
+// A filter hides rows with setRowHidden, as the Floorplanning RTL tree does.
+TEST(GuiTestCommands, AHiddenTreeItemCannotBeClicked) {
+  QTreeWidget tree;
+  tree.setObjectName("rtlTree");
+  auto top = new QTreeWidgetItem(&tree, {"top"});
+  new QTreeWidgetItem(top, {"u_0"});
+  new QTreeWidgetItem(top, {"u_1"});
+  top->setExpanded(true);
+  tree.setRowHidden(1, tree.model()->index(0, 0), true);
+  tree.show();
+
+  Tcl_Interp *interp = Tcl_CreateInterp();
+  registerGuiTestCommands(interp);
+  for (const char *command :
+       {"gui_click rtlTree -item u_1", "gui_select rtlTree u_1",
+        "gui_scroll_to rtlTree u_1"}) {
+    EXPECT_EQ(Tcl_Eval(interp, command), TCL_ERROR) << command;
+    const std::string verb = std::string(command).substr(0, std::string(command).find(' '));
+    EXPECT_EQ(std::string(Tcl_GetStringResult(interp)),
+              verb + " rtlTree: item 'u_1' is hidden");
+  }
+  EXPECT_EQ(tree.currentItem(), nullptr) << "nothing was clicked or selected";
+  Tcl_DeleteInterp(interp);
+}
+
 TEST(GuiTestCommands, SelectRefusesABadColumn) {
   Tcl_Interp *interp = Tcl_CreateInterp();
   registerGuiTestCommands(interp);
