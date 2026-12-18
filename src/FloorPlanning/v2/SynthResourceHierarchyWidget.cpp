@@ -359,6 +359,8 @@ SynthResourceHierarchyWidget::SynthResourceHierarchyWidget(int flags, QWidget* p
     toolbarLayout->addWidget(m_leFindAtom);
     QObject::connect(m_leFindAtom, &QLineEdit::returnPressed, this,
                      [this]() { findAtom(m_leFindAtom->text()); });
+    // Return does more here than finish the text: it selects the next match.
+    m_leFindAtom->setProperty("returnKeyActs", true);
     QObject::connect(m_leFindAtom, &QLineEdit::textChanged, this,
                      [this](const QString& text) { showItemsWithAtom(text); });
 
@@ -1239,6 +1241,18 @@ void SynthResourceHierarchyWidget::showItemsWithAtom(const QString& text)
 void SynthResourceHierarchyWidget::addHeaderWidget(QWidget* widget)
 {
     m_toolbarLayout->addWidget(widget);
+}
+
+void SynthResourceHierarchyWidget::setObjectNamePrefix(const QString& prefix)
+{
+    setObjectName(prefix + "Pane");
+    m_view->setObjectName(prefix + "Tree");
+    m_lbView->setObjectName(prefix + "Heading");
+    m_bnExpandCollapse->setObjectName(prefix + "Expand");
+    m_leFindAtom->setObjectName(prefix + "FindAtom");
+    if (m_leFilter) {
+        m_leFilter->setObjectName(prefix + "Filter");
+    }
 }
 
 void SynthResourceHierarchyWidget::setAtomListVisible(bool visible)

@@ -46,6 +46,7 @@ bool isDebugMode();
 // GUI_TEST_FRAMEWORK_GOLDEN=update.
 bool isGenGoldensMode();
 
-void fixWindowSize(QWidget *mainWindow);
+// A tool window, such as Floorplanning, opens at the main window's size too.
+void fixWindowSize(QWidget *window);
 
 }  // namespace FOEDAG::GuiTestMode

@@ -40,6 +40,7 @@ extern "C" {
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QKeyEvent>
+#include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
@@ -47,12 +48,16 @@ extern "C" {
 #include <QMessageBox>
 #include <QMetaProperty>
 #include <QPlainTextEdit>
+#include <QScrollBar>
 #include <QSet>
+#include <QShortcut>
 #include <QTabBar>
 #include <QTabWidget>
+#include <QTreeView>
 #include <QThread>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 #include <QWidget>
 #include <algorithm>
 #include <iostream>
@@ -141,6 +146,8 @@ QString dialogAnswer(QAbstractButton *button) {
         ++peers;
   if (peers == 1)
     return group == accept ? "gui_dialog accept" : "gui_dialog reject";
+  if (const QString name = standardButtonName(button); !name.isEmpty())
+    return "gui_dialog button " + name;
   if (plain(button->text()).isEmpty()) return {};
   return "gui_dialog button " + tclWord(plain(button->text()));
 }
@@ -202,6 +209,45 @@ const QMenu *contextMenuOf(const QAction *action) {
     if (menu && menu->menuAction()->associatedObjects().isEmpty()) return menu;
   }
   return nullptr;
+}
+
+// A widget that places tiles, such as the Floorplanning grid. A point on it is
+// recorded by tile with gui_fp_tile_pos, so it replays at any window size.
+QWidget *tileGrid(QObject *watched) {
+  for (QObject *o : {watched, watched ? watched->parent() : nullptr}) {
+    auto w = qobject_cast<QWidget *>(o);
+    if (w && !w->objectName().isEmpty() &&
+        w->metaObject()->indexOfMethod("tileRect(int,int)") >= 0)
+      return w;
+  }
+  return nullptr;
+}
+
+QRect tileRect(QWidget *grid, int col, int row) {
+  QRect rect;
+  QMetaObject::invokeMethod(grid, "tileRect", Q_RETURN_ARG(QRect, rect),
+                            Q_ARG(int, col), Q_ARG(int, row));
+  return rect;
+}
+
+// The tile whose centre is nearest `pos`.
+QPoint tileAt(QWidget *grid, const QPoint &pos) {
+  const QPoint origin = tileRect(grid, 0, 0).center();
+  const QPoint step = tileRect(grid, 1, 1).center() - origin;
+  return {step.x() ? qRound(double(pos.x() - origin.x()) / step.x()) : 0,
+          step.y() ? qRound(double(pos.y() - origin.y()) / step.y()) : 0};
+}
+
+QString tileWord(const QPoint &tile, const QPoint &offset) {
+  QString word = QString("[gui_fp_tile_pos %1 %2").arg(tile.x()).arg(tile.y());
+  if (!offset.isNull())
+    word += QString(" -offset {%1 %2}").arg(offset.x()).arg(offset.y());
+  return word + "]";
+}
+
+QString tileWord(QWidget *grid, const QPoint &pos) {
+  const QPoint tile = tileAt(grid, pos);
+  return tileWord(tile, pos - tileRect(grid, tile.x(), tile.y()).center());
 }
 
 }  // namespace
@@ -634,12 +680,34 @@ void GuiRecorder::watch(QWidget *widget) {
                 offer(view, {}, false, unrecordedText(view, text));
                 return;
               }
+              // The release that clicked, when a user or gui_click made it.
+              const QMouseEvent *mouse = nullptr;
+              if (!m_frames.isEmpty()) {
+                const OpenFrame &f = m_frames.last();
+                if (f.input && f.eventType == QEvent::MouseButtonRelease &&
+                    f.target == view->viewport())
+                  mouse = static_cast<const QMouseEvent *>(f.event);
+              }
+              const QString click =
+                  "gui_click " + tclWord(view->objectName()) + " -item " +
+                  tclWord(text);
+              QStringList lines = scrollLines(view, text);
+              if (mouse && (index.flags() & Qt::ItemIsUserCheckable) &&
+                  checkIndicatorRect(view, index)
+                      .contains(mouse->position().toPoint())) {
+                offer(view, lines << click + " -check", false);
+                return;
+              }
+              if (mouse && (mouse->modifiers() & Qt::ControlModifier)) {
+                offer(view, lines << click + " -ctrl", false);
+                return;
+              }
               QString line =
                   "gui_select " + tclWord(view->objectName()) + " " +
                   tclWord(text);
               if (index.column() != 0)
                 line += QString(" -column %1").arg(index.column());
-              offer(view, {line}, false, {}, clickKey(view, text));
+              offer(view, lines << line, false, {}, clickKey(view, text));
             });
   } else if (auto bar = qobject_cast<QTabBar *>(widget)) {
     connect(bar, &QTabBar::tabBarClicked, this, [this, bar](int index) {
@@ -709,9 +777,12 @@ void GuiRecorder::onDoubleClick(QObject *watched, const QMouseEvent *event) {
     offer(view, {}, false, unrecordedText(view, text));
     return;
   }
+  QStringList lines = scrollLines(view, text);
+  if (lines.isEmpty() && m_scrolledView == view && m_scrolledItem == text)
+    lines << "gui_scroll_to " + tclWord(view->objectName()) + " " + tclWord(text);
   offer(view,
-        {"gui_click " + tclWord(view->objectName()) + " -item " +
-         tclWord(text) + " -double"},
+        lines << "gui_click " + tclWord(view->objectName()) + " -item " +
+                     tclWord(text) + " -double",
         false);
 }
 
@@ -729,9 +800,138 @@ void GuiRecorder::onRightPress(QObject *watched, const QMouseEvent *event) {
     return;
   }
   offer(view,
-        {"gui_click " + tclWord(view->objectName()) + " -item " +
-         tclWord(text) + " -button right"},
+        scrollLines(view, text)
+            << "gui_click " + tclWord(view->objectName()) + " -item " +
+                   tclWord(text) + " -button right",
         false);
+}
+
+// A press on a tree item's arrow, which expands or collapses it.
+void GuiRecorder::onBranchPress(QObject *watched, const QMouseEvent *event) {
+  auto tree = qobject_cast<QTreeView *>(watched->parent());
+  if (!tree || tree->viewport() != watched || event->button() != Qt::LeftButton)
+    return;
+  const QPoint pos = event->position().toPoint();
+  const QModelIndex index = tree->indexAt(pos).siblingAtColumn(0);
+  if (!index.isValid() || !tree->model()->hasChildren(index) ||
+      !branchIndicatorRect(tree, index).contains(pos))
+    return;
+  const QString text = index.data().toString();
+  if (tree->objectName().isEmpty()) {
+    offer(tree, {}, false, unrecordedText(tree, text));
+    return;
+  }
+  offer(tree,
+        scrollLines(tree, text)
+            << "gui_click " + tclWord(tree->objectName()) + " -item " +
+                   tclWord(text) +
+                   (tree->isExpanded(index) ? " -collapse" : " -expand"),
+        false);
+}
+
+// The wheel, or a press on a scroll bar, scrolls an item view: its next
+// recorded item is scrolled to first, as the replay does not scroll by itself.
+void GuiRecorder::onUserScroll(QObject *watched) {
+  for (QObject *o = watched; o; o = o->parent())
+    if (auto view = qobject_cast<QAbstractItemView *>(o)) {
+      view->setProperty("guiRecorderScrolled", true);
+      return;
+    }
+}
+
+QStringList GuiRecorder::scrollLines(QAbstractItemView *view, const QString &item) {
+  if (!view->property("guiRecorderScrolled").toBool()) return {};
+  view->setProperty("guiRecorderScrolled", false);
+  m_scrolledView = view;
+  m_scrolledItem = item;
+  return {"gui_scroll_to " + tclWord(view->objectName()) + " " + tclWord(item)};
+}
+
+void GuiRecorder::scrolledTo(QAbstractItemView *view, const QString &item) {
+  view->setProperty("guiRecorderScrolled", false);
+  if (view->objectName().isEmpty()) {
+    offer(view, {}, false, unrecordedText(view, item));
+    return;
+  }
+  offer(view, {"gui_scroll_to " + tclWord(view->objectName()) + " " + tclWord(item)},
+        false);
+}
+
+void GuiRecorder::onGridPress(QObject *watched, const QMouseEvent *event) {
+  QWidget *grid = tileGrid(watched);
+  m_gridPress = grid;
+  if (!grid) return;
+  m_gridPressButton = int(event->button());
+  m_gridPressPos = event->position().toPoint();
+  m_gridPressTile = tileAt(grid, m_gridPressPos);
+  m_gridPressCentre = tileRect(grid, m_gridPressTile.x(), m_gridPressTile.y()).center();
+  m_gridPressOrigin = tileRect(grid, 0, 0);
+}
+
+void GuiRecorder::onGridRelease(QObject *watched, const QMouseEvent *event) {
+  QWidget *grid = tileGrid(watched);
+  if (!grid || grid != m_gridPress || int(event->button()) != m_gridPressButton)
+    return;
+  m_gridPress = nullptr;
+  const QPoint to = event->position().toPoint();
+  const QString from = tileWord(m_gridPressTile, m_gridPressPos - m_gridPressCentre);
+  const QString button = event->button() == Qt::RightButton ? " -button right" : "";
+  const QString name = tclWord(grid->objectName());
+  if (to == m_gridPressPos) {
+    offer(grid, {"gui_click " + name + " -at " + from + button}, false);
+    return;
+  }
+  // A replay places both ends before the drag; a drag that panned or zoomed
+  // the view has moved every tile since, except as seen from the press.
+  const QString end =
+      tileRect(grid, 0, 0) == m_gridPressOrigin
+          ? tileWord(grid, to)
+          : tileWord(m_gridPressTile, to - m_gridPressCentre);
+  offer(grid, {"gui_drag " + name + " {*}" + from + " {*}" + end + button}, false);
+}
+
+void GuiRecorder::onWheel(QObject *watched, const QWheelEvent *event) {
+  QWidget *grid = tileGrid(watched);
+  const int steps = event->angleDelta().y() / 120;
+  if (!grid || !steps) return;
+  offer(grid,
+        {QString("gui_wheel %1 {*}%2 %3")
+             .arg(tclWord(grid->objectName()),
+                  tileWord(grid, event->position().toPoint()))
+             .arg(steps)},
+        false);
+}
+
+// Return that does more than finish the text: it commits an item view's
+// in-place editor, or acts in a field that sets kRecordReturnProperty, such as
+// Floorplanning's Find atom. Elsewhere gui_set_text alone replays the edit.
+void GuiRecorder::onKey(QObject *watched, const QKeyEvent *event) {
+  auto widget = qobject_cast<QWidget *>(watched);
+  if (!widget || event->modifiers() & ~Qt::KeypadModifier ||
+      (event->key() != Qt::Key_Return && event->key() != Qt::Key_Enter))
+    return;
+  bool acts = widget->property(kRecordReturnProperty).toBool();
+  for (QObject *o = widget->parent(); o && !acts; o = o->parent())
+    acts = qobject_cast<QAbstractItemView *>(o) != nullptr;
+  if (!acts) return;
+  QWidget *named = namedOwner(widget);
+  if (named->objectName().isEmpty()) return;
+  offer(named,
+        {"gui_key " + tclWord(named->objectName()) + " " +
+         QKeySequence(event->key()).toString(QKeySequence::PortableText)},
+        false);
+}
+
+void GuiRecorder::onShortcut(QShortcut *shortcut, const QEvent *event) {
+  auto parent = qobject_cast<QWidget *>(shortcut->parent());
+  QWidget *window = parent ? parent->window() : nullptr;
+  const QString keys = static_cast<const QShortcutEvent *>(event)->key().toString(
+      QKeySequence::PortableText);
+  if (!window || window->objectName().isEmpty()) {
+    offer(shortcut, {}, false, unrecordedText(shortcut, keys));
+    return;
+  }
+  offer(shortcut, {"gui_key " + tclWord(window->objectName()) + " " + keys}, false);
 }
 
 void GuiRecorder::onButton(QAbstractButton *button) {
@@ -879,8 +1079,11 @@ bool GuiRecorder::eventFilter(QObject *watched, QEvent *event) {
     case QEvent::MouseButtonRelease:
     case QEvent::MouseButtonDblClick:
     case QEvent::Shortcut:
+    case QEvent::Wheel:
     case QEvent::ContextMenu: {
-      if (!qobject_cast<QWidget *>(watched) && !qobject_cast<QAction *>(watched))
+      auto shortcut = qobject_cast<QShortcut *>(watched);
+      if (!qobject_cast<QWidget *>(watched) && !qobject_cast<QAction *>(watched) &&
+          !(shortcut && event->type() == QEvent::Shortcut))
         break;
       if (GuiTestHub::isInternal(watched)) break;
       // An event passed on to a parent widget is still the same input. Event
@@ -893,11 +1096,23 @@ bool GuiRecorder::eventFilter(QObject *watched, QEvent *event) {
       openFrame(watched, true, event);
       if (event->type() == QEvent::MouseButtonDblClick)
         onDoubleClick(watched, static_cast<QMouseEvent *>(event));
-      if (event->type() == QEvent::MouseButtonPress)
+      if (event->type() == QEvent::MouseButtonPress) {
         onRightPress(watched, static_cast<QMouseEvent *>(event));
+        onBranchPress(watched, static_cast<QMouseEvent *>(event));
+        onGridPress(watched, static_cast<QMouseEvent *>(event));
+        if (qobject_cast<QScrollBar *>(watched)) onUserScroll(watched);
+      }
+      if (event->type() == QEvent::Wheel) {
+        onWheel(watched, static_cast<QWheelEvent *>(event));
+        onUserScroll(watched);
+      }
+      if (event->type() == QEvent::KeyPress)
+        onKey(watched, static_cast<QKeyEvent *>(event));
+      if (shortcut) onShortcut(shortcut, event);
       if (event->type() == QEvent::MouseButtonRelease) {
         auto button = qobject_cast<QAbstractButton *>(watched);
         auto mouse = static_cast<QMouseEvent *>(event);
+        onGridRelease(watched, mouse);
         if (button && button->isDown() && mouse->button() == Qt::LeftButton &&
             button->rect().contains(mouse->position().toPoint()))
           aboutToClick(button);

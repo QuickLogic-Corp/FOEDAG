@@ -46,6 +46,9 @@ void applyToApplication() {
        {Qt::UI_AnimateCombo, Qt::UI_AnimateMenu, Qt::UI_AnimateTooltip,
         Qt::UI_FadeMenu, Qt::UI_FadeTooltip})
     QApplication::setEffectEnabled(effect, false);
+  // For the application's own animations, such as Floorplanning's scroll to
+  // a partition, which would make a replay depend on timing.
+  qApp->setProperty("disableAnimations", true);
 }
 
 bool isActive() { return active; }
@@ -64,11 +67,11 @@ bool isGenGoldensMode() {
   return qgetenv("GUI_TEST_FRAMEWORK_GOLDEN") == "update";
 }
 
-void fixWindowSize(QWidget *mainWindow) {
-  if (!active || !mainWindow) return;
+void fixWindowSize(QWidget *window) {
+  if (!active || !window) return;
   // The main window maximizes itself, and the offscreen screen is small.
-  mainWindow->setWindowState(Qt::WindowNoState);
-  mainWindow->resize(kWindowWidth, kWindowHeight);
+  window->setWindowState(Qt::WindowNoState);
+  window->resize(kWindowWidth, kWindowHeight);
 }
 
 }  // namespace FOEDAG::GuiTestMode
