@@ -723,6 +723,36 @@ TEST_F(GuiRecorderTest, GridInputIsRecordedByTile) {
                   "gui_wheel fpDeviceGrid {*}[gui_fp_tile_pos 12 12] 1"}));
 }
 
+// Each tile's centre is rounded to a pixel, so a step measured over one tile
+// drifts across the grid. A click on a far tile still names that tile.
+TEST_F(GuiRecorderTest, AFarGridPointIsRecordedByItsNearestTile) {
+  auto grid = add(new fp_v2::DeviceGridWidget, "fpDeviceGrid");
+  grid->constructTiles(genTestDescriptor());
+  window.show();
+  auto oneTileStepMisnames = [&](int tile) {
+    const QPoint origin = grid->tileRect(0, 0).center();
+    const QPoint step = grid->tileRect(1, 1).center() - origin;
+    const QPoint far = grid->tileRect(tile, tile).center() - origin;
+    return step.x() && step.y() &&
+           (qRound(double(far.x()) / step.x()) != tile ||
+            qRound(double(far.y()) / step.y()) != tile);
+  };
+  bool found = false;
+  for (int side = 600; side < 1000 && !found; ++side) {
+    grid->setFixedSize(side, side);
+    QApplication::processEvents();
+    grid->zoomFit();
+    found = grid->width() == side && oneTileStepMisnames(30);
+  }
+  ASSERT_TRUE(found) << "no size where one tile's step misnames tile 30";
+  record();
+
+  const QPoint far = grid->tileRect(30, 30).center();
+  sendMouse(grid, QEvent::MouseButtonPress, far, Qt::LeftButton, Qt::LeftButton);
+  sendMouse(grid, QEvent::MouseButtonRelease, far, Qt::LeftButton, Qt::NoButton);
+  EXPECT_EQ(lines(), "gui_click fpDeviceGrid -at [gui_fp_tile_pos 30 30]");
+}
+
 // A touchpad turns the wheel in parts of a notch. Turns in a row are one
 // gui_wheel, which zooms as far; a part of a notch left over is unrecorded.
 TEST_F(GuiRecorderTest, WheelTurnsInARowAreOneGuiWheel) {

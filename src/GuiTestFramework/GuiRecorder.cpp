@@ -230,12 +230,24 @@ QRect tileRect(QWidget *grid, int col, int row) {
   return rect;
 }
 
-// The tile whose centre is nearest `pos`.
+// The tile whose centre is nearest `pos`. Each centre is rounded to a pixel,
+// so a step measured over one tile drifts across the grid: the guess from 10
+// tiles is checked against its neighbours' real centres.
 QPoint tileAt(QWidget *grid, const QPoint &pos) {
   const QPoint origin = tileRect(grid, 0, 0).center();
-  const QPoint step = tileRect(grid, 1, 1).center() - origin;
-  return {step.x() ? qRound(double(pos.x() - origin.x()) / step.x()) : 0,
-          step.y() ? qRound(double(pos.y() - origin.y()) / step.y()) : 0};
+  const QPointF step = QPointF(tileRect(grid, 10, 10).center() - origin) / 10.0;
+  const QPoint guess{step.x() ? qRound((pos.x() - origin.x()) / step.x()) : 0,
+                     step.y() ? qRound((pos.y() - origin.y()) / step.y()) : 0};
+  auto distance = [&](const QPoint &tile) {
+    return (tileRect(grid, tile.x(), tile.y()).center() - pos).manhattanLength();
+  };
+  QPoint best = guess;
+  for (int dx = -1; dx <= 1; ++dx)
+    for (int dy = -1; dy <= 1; ++dy) {
+      const QPoint tile = guess + QPoint{dx, dy};
+      if (distance(tile) < distance(best)) best = tile;
+    }
+  return best;
 }
 
 QString tileWord(const QPoint &tile, const QPoint &offset) {
