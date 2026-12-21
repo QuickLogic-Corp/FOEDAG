@@ -723,6 +723,42 @@ TEST_F(GuiRecorderTest, GridInputIsRecordedByTile) {
                   "gui_wheel fpDeviceGrid {*}[gui_fp_tile_pos 12 12] 1"}));
 }
 
+// A touchpad turns the wheel in parts of a notch. Turns in a row are one
+// gui_wheel, which zooms as far; a part of a notch left over is unrecorded.
+TEST_F(GuiRecorderTest, WheelTurnsInARowAreOneGuiWheel) {
+  auto grid = add(new fp_v2::DeviceGridWidget, "fpDeviceGrid");
+  grid->setMinimumSize(800, 800);
+  grid->constructTiles(genTestDescriptor());
+  window.show();
+  grid->zoomFit();
+  record();
+
+  auto turn = [&](const QPoint &at, int units) {
+    QWheelEvent wheel{QPointF(at), QPointF(grid->mapToGlobal(at)), QPoint{},
+                      QPoint{0, units}, Qt::NoButton, Qt::NoModifier,
+                      Qt::NoScrollPhase, false};
+    QApplication::sendEvent(grid, &wheel);
+  };
+  const QPoint d = grid->tileRect(12, 12).center();
+  for (int i = 0; i < 4; ++i) turn(d, 30);
+  const QRect quarters = grid->tileRect(0, 0);
+  const QPoint a = grid->tileRect(3, 4).center();
+  sendMouse(grid, QEvent::MouseButtonPress, a, Qt::LeftButton, Qt::LeftButton);
+  sendMouse(grid, QEvent::MouseButtonRelease, a, Qt::LeftButton, Qt::NoButton);
+  turn(a, 180);
+
+  EXPECT_EQ(lines(),
+            join({"gui_wheel fpDeviceGrid {*}[gui_fp_tile_pos 12 12] 1",
+                  "gui_click fpDeviceGrid -at [gui_fp_tile_pos 3 4]",
+                  "gui_wheel fpDeviceGrid {*}[gui_fp_tile_pos 3 4] 1",
+                  "# UNRECORDED: a wheel turn of 0.5 notch on fpDeviceGrid; "
+                  "gui_wheel turns whole notches"}));
+  grid->zoomFit();
+  turn(d, 120);
+  EXPECT_EQ(grid->tileRect(0, 0), quarters)
+      << "one notch zooms as far as four quarter notches";
+}
+
 // A click on an item's checkbox, or with Ctrl held, does more than select it.
 TEST_F(GuiRecorderTest, CheckboxAndCtrlClicksOnItemsAreClicks) {
   auto tree = add(new QTreeWidget, "rtlTree");

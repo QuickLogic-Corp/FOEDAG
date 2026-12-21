@@ -519,17 +519,17 @@ void GuiRecorder::offer(QObject *source, const QStringList &lines, bool action,
 
 // Drops the last recorded action if it has this key and is not written yet:
 // the click before a double-click, or the text before more typing.
-void GuiRecorder::supersede(const QString &key) {
+bool GuiRecorder::supersede(const QString &key) {
   for (int i = m_entries.size() - 1; i >= m_nextToWrite; --i) {
     Entry &e = m_entries[i];
     if (!e.closed || (!e.action && e.lines.isEmpty())) continue;
-    if (e.action && e.key == key) {
-      e.lines.clear();
-      e.action = false;
-      e.key.clear();
-    }
-    return;
+    if (!e.action || e.key != key) return false;
+    e.lines.clear();
+    e.action = false;
+    e.key.clear();
+    return true;
   }
+  return false;
 }
 
 void GuiRecorder::writeReady(bool force) {
@@ -901,16 +901,31 @@ void GuiRecorder::onGridRelease(QObject *watched, const QMouseEvent *event) {
   offer(grid, {"gui_drag " + name + " {*}" + from + " {*}" + end + button}, false);
 }
 
+// Turns in a row add up to one gui_wheel at the first turn's point, as a
+// touchpad turns a notch in parts. A part of a notch left over cannot replay.
 void GuiRecorder::onWheel(QObject *watched, const QWheelEvent *event) {
   QWidget *grid = tileGrid(watched);
-  const int steps = event->angleDelta().y() / 120;
-  if (!grid || !steps) return;
-  offer(grid,
-        {QString("gui_wheel %1 {*}%2 %3")
-             .arg(tclWord(grid->objectName()),
-                  tileWord(grid, event->position().toPoint()))
-             .arg(steps)},
-        false);
+  if (!grid || !event->angleDelta().y()) return;
+  const QString name = tclWord(grid->objectName());
+  const QString key = "wheel " + name;
+  if (supersede(key) && m_wheelGrid == grid) {
+    m_wheelUnits += event->angleDelta().y();
+  } else {
+    m_wheelGrid = grid;
+    m_wheelUnits = event->angleDelta().y();
+    m_wheelAt = tileWord(grid, event->position().toPoint());
+  }
+  const int steps = m_wheelUnits / 120;
+  const int rest = m_wheelUnits % 120;
+  QStringList lines;
+  if (steps)
+    lines << QString("gui_wheel %1 {*}%2 %3").arg(name, m_wheelAt).arg(steps);
+  if (rest)
+    lines << QString("# UNRECORDED: a wheel turn of %1 notch on %2; gui_wheel "
+                     "turns whole notches")
+                 .arg(rest / 120.0)
+                 .arg(name);
+  if (!lines.isEmpty()) offer(grid, lines, false, {}, key);
 }
 
 // Return that does more than finish the text: it commits an item view's

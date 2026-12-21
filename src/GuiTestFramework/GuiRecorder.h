@@ -141,7 +141,7 @@ class GuiRecorder : public QObject {
   void offer(QObject *source, const QStringList &lines, bool action,
              const QString &unrecordedText = {}, const QString &key = {},
              bool typed = false);
-  void supersede(const QString &key);
+  bool supersede(const QString &key);
   void onDoubleClick(QObject *watched, const QMouseEvent *event);
   void onRightPress(QObject *watched, const QMouseEvent *event);
   void onBranchPress(QObject *watched, const QMouseEvent *event);
@@ -183,6 +183,10 @@ class GuiRecorder : public QObject {
   QPoint m_gridPressTile;
   QPoint m_gridPressCentre;  // of m_gridPressTile
   QRect m_gridPressOrigin;   // tile (0, 0), to tell whether the view moved
+  // Wheel turns on m_wheelGrid since its last other input, in 1/120 notch.
+  QPointer<QWidget> m_wheelGrid;
+  int m_wheelUnits{0};
+  QString m_wheelAt;
   // The item the last gui_scroll_to written before a click was for; a
   // double-click replaces that click and needs the line again.
   QPointer<QAbstractItemView> m_scrolledView;
