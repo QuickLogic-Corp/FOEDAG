@@ -183,8 +183,10 @@ class GuiRecorder : public QObject {
   QPoint m_gridPressTile;
   QPoint m_gridPressCentre;  // of m_gridPressTile
   QRect m_gridPressOrigin;   // tile (0, 0), to tell whether the view moved
-  // Wheel turns on m_wheelGrid since its last other input, in 1/120 notch.
+  // Wheel turns on m_wheelGrid at m_wheelPos since its last other input, in
+  // 1/120 notch.
   QPointer<QWidget> m_wheelGrid;
+  QPoint m_wheelPos;
   int m_wheelUnits{0};
   QString m_wheelAt;
   // The item the last gui_scroll_to written before a click was for; a

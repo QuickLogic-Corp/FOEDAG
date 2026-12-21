@@ -789,6 +789,29 @@ TEST_F(GuiRecorderTest, WheelTurnsInARowAreOneGuiWheel) {
       << "one notch zooms as far as four quarter notches";
 }
 
+// The grid zooms about the pointer, so turns at two points are two gui_wheel.
+TEST_F(GuiRecorderTest, WheelTurnsAtTwoPointsAreTwoGuiWheels) {
+  auto grid = add(new fp_v2::DeviceGridWidget, "fpDeviceGrid");
+  grid->setMinimumSize(800, 800);
+  grid->constructTiles(genTestDescriptor());
+  window.show();
+  grid->zoomFit();
+  record();
+
+  auto turn = [&](const QPoint &at) {
+    QWheelEvent wheel{QPointF(at), QPointF(grid->mapToGlobal(at)), QPoint{},
+                      QPoint{0, 120}, Qt::NoButton, Qt::NoModifier,
+                      Qt::NoScrollPhase, false};
+    QApplication::sendEvent(grid, &wheel);
+  };
+  turn(grid->tileRect(3, 4).center());
+  turn(grid->tileRect(5, 5).center());
+
+  EXPECT_EQ(lines(),
+            join({"gui_wheel fpDeviceGrid {*}[gui_fp_tile_pos 3 4] 1",
+                  "gui_wheel fpDeviceGrid {*}[gui_fp_tile_pos 5 5] 1"}));
+}
+
 // A click on an item's checkbox, or with Ctrl held, does more than select it.
 TEST_F(GuiRecorderTest, CheckboxAndCtrlClicksOnItemsAreClicks) {
   auto tree = add(new QTreeWidget, "rtlTree");

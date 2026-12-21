@@ -913,19 +913,22 @@ void GuiRecorder::onGridRelease(QObject *watched, const QMouseEvent *event) {
   offer(grid, {"gui_drag " + name + " {*}" + from + " {*}" + end + button}, false);
 }
 
-// Turns in a row add up to one gui_wheel at the first turn's point, as a
-// touchpad turns a notch in parts. A part of a notch left over cannot replay.
+// Turns in a row at one point add up to one gui_wheel, as a touchpad turns a
+// notch in parts. The grid zooms about the pointer, so a turn elsewhere is a
+// new gui_wheel. A part of a notch left over cannot replay.
 void GuiRecorder::onWheel(QObject *watched, const QWheelEvent *event) {
   QWidget *grid = tileGrid(watched);
   if (!grid || !event->angleDelta().y()) return;
   const QString name = tclWord(grid->objectName());
   const QString key = "wheel " + name;
-  if (supersede(key) && m_wheelGrid == grid) {
+  const QPoint pos = event->position().toPoint();
+  if (m_wheelGrid == grid && m_wheelPos == pos && supersede(key)) {
     m_wheelUnits += event->angleDelta().y();
   } else {
     m_wheelGrid = grid;
+    m_wheelPos = pos;
     m_wheelUnits = event->angleDelta().y();
-    m_wheelAt = tileWord(grid, event->position().toPoint());
+    m_wheelAt = tileWord(grid, pos);
   }
   const int steps = m_wheelUnits / 120;
   const int rest = m_wheelUnits % 120;
