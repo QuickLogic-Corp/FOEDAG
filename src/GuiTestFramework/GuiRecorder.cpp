@@ -839,6 +839,17 @@ void GuiRecorder::onUserScroll(QObject *watched) {
     }
 }
 
+// A press on an item whose middle is below or above the view: the view scrolls
+// to it, and the replay, which clicks only what is shown, must scroll first.
+void GuiRecorder::onCutOffItemPress(QObject *watched, const QMouseEvent *event) {
+  auto view = qobject_cast<QAbstractItemView *>(watched->parent());
+  if (!view || view->viewport() != watched) return;
+  const QModelIndex index = view->indexAt(event->position().toPoint());
+  if (index.isValid() &&
+      !view->viewport()->rect().contains(view->visualRect(index).center()))
+    onUserScroll(watched);
+}
+
 QStringList GuiRecorder::scrollLines(QAbstractItemView *view, const QString &item) {
   if (!view->property("guiRecorderScrolled").toBool()) return {};
   view->setProperty("guiRecorderScrolled", false);
@@ -1097,6 +1108,7 @@ bool GuiRecorder::eventFilter(QObject *watched, QEvent *event) {
       if (event->type() == QEvent::MouseButtonDblClick)
         onDoubleClick(watched, static_cast<QMouseEvent *>(event));
       if (event->type() == QEvent::MouseButtonPress) {
+        onCutOffItemPress(watched, static_cast<QMouseEvent *>(event));
         onRightPress(watched, static_cast<QMouseEvent *>(event));
         onBranchPress(watched, static_cast<QMouseEvent *>(event));
         onGridPress(watched, static_cast<QMouseEvent *>(event));

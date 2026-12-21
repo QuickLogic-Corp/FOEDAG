@@ -20,6 +20,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 #include "GuiTestFramework/GuiRecorder.h"
 
+#include <tcl.h>
+
 #include <QAbstractScrollArea>
 #include <QAction>
 #include <QApplication>
@@ -767,6 +769,36 @@ TEST_F(GuiRecorderTest, ArrowClicksAndScrollingBeforeAClickAreRecorded) {
   EXPECT_EQ(lines(), join({"gui_click rtlTree -item top -expand",
                            "gui_scroll_to rtlTree " + shown->text(0),
                            "gui_select rtlTree " + shown->text(0)}));
+}
+
+// A click on the shown strip of a row whose middle is below the view scrolls
+// the view to it, so the replay scrolls to it first, and the line replays.
+TEST_F(GuiRecorderTest, AClickOnACutOffRowIsScrolledToFirst) {
+  auto tree = add(new QTreeWidget, "rtlTree");
+  tree->setHeaderHidden(true);
+  for (int i = 0; i < 40; ++i) new QTreeWidgetItem(tree, {QString("u_%1").arg(i)});
+  const int row = tree->visualItemRect(tree->topLevelItem(0)).height();
+  tree->setFixedHeight(5 * row + row / 4 + 2 * tree->frameWidth());
+  window.show();
+  record();
+
+  QTreeWidgetItem *cut = tree->topLevelItem(5);
+  const QRect rect = tree->visualItemRect(cut);
+  ASSERT_LT(rect.top(), tree->viewport()->height());
+  ASSERT_GT(rect.center().y(), tree->viewport()->height());
+  QTest::mouseClick(tree->viewport(), Qt::LeftButton, {},
+                    QPoint(rect.center().x(), rect.top() + 1));
+  ASSERT_EQ(tree->currentItem(), cut);
+  EXPECT_EQ(lines(), join({"gui_scroll_to rtlTree u_5", "gui_select rtlTree u_5"}));
+
+  tree->scrollToTop();
+  tree->setCurrentItem(tree->topLevelItem(0));
+  Tcl_Interp *interp = Tcl_CreateInterp();
+  registerGuiTestCommands(interp);
+  for (const char *line : {"gui_scroll_to rtlTree u_5", "gui_select rtlTree u_5"})
+    EXPECT_EQ(Tcl_Eval(interp, line), TCL_OK) << line << ": " << Tcl_GetStringResult(interp);
+  EXPECT_EQ(tree->currentItem(), cut);
+  Tcl_DeleteInterp(interp);
 }
 
 // Return is a gui_key where it does more than finish the text: in an item

@@ -146,6 +146,7 @@ class GuiRecorder : public QObject {
   void onRightPress(QObject *watched, const QMouseEvent *event);
   void onBranchPress(QObject *watched, const QMouseEvent *event);
   void onUserScroll(QObject *watched);
+  void onCutOffItemPress(QObject *watched, const QMouseEvent *event);
   QStringList scrollLines(QAbstractItemView *view, const QString &item);
   void onGridPress(QObject *watched, const QMouseEvent *event);
   void onGridRelease(QObject *watched, const QMouseEvent *event);
