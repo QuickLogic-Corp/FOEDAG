@@ -1644,6 +1644,40 @@ TEST(FloorplanIssues, ARegionWithRoomToSpareIsNoIssueAtAll)
     EXPECT_FALSE(mentions(issues->warnings, "little packing slack"));
 }
 
+TEST(FloorplanIssues, ARegionPartlyOutsideTheDeviceIsAWarning)
+{
+    // Its tiles beyond the edge do not exist, so the region is smaller than the .qdc says.
+
+    const std::string outside = "'p' has a region partly outside the device";
+    const auto check = [](const fp_v2::Tile::Index& bottomLeft, const fp_v2::Tile::Index& topRight) {
+        fp_v2::DeviceGrid device(genTestDescriptor());
+        const auto partition = std::make_shared<fp_v2::Partition>(device.context(), "p");
+        device.addPartition(partition);
+        device.restoreRegion(partition, bottomLeft, topRight);
+        return *device.checkIssues();
+    };
+    const int right = genTestDescriptor()->columns();
+    const int top = genTestDescriptor()->rows();
+
+    EXPECT_FALSE(mentions(check({1, 1}, {right, top}).warnings, outside));
+    EXPECT_TRUE(mentions(check({2, 2}, {right + 1, 4}).warnings, outside));
+    EXPECT_TRUE(mentions(check({2, 2}, {4, top + 1}).warnings, outside));
+    EXPECT_TRUE(mentions(check({0, 2}, {4, 4}).warnings, outside));
+    EXPECT_TRUE(mentions(check({2, 0}, {4, 4}).warnings, outside));
+
+    // Wholly outside, it has no tile: the error says so, and the warning would only repeat it.
+    const auto off = check({right + 5, top + 5}, {right + 9, top + 9});
+    EXPECT_TRUE(mentions(off.errors, "'p' has region with no any tiles"));
+    EXPECT_FALSE(mentions(off.warnings, outside));
+}
+
+TEST(FloorplanIssues, AGridWithNoDeviceHasNoIssues)
+{
+    fp_v2::DeviceGrid device;
+    EXPECT_TRUE(device.checkIssues()->errors.empty());
+    EXPECT_TRUE(device.checkIssues()->warnings.empty());
+}
+
 namespace {
 
 // One partition naming `paths`, constrained to clb(2,2):clb(2,9).
