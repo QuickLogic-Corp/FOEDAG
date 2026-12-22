@@ -341,6 +341,8 @@ void NCriticalPathToolsWidget::tryRunPnRView() {
     fullCmd += QString(" --port %1").arg(portNum);
     fullCmd += " --disp on";
     fullCmd += " --graphics_pause final_stage";
+    fullCmd = QString::fromStdString(
+        m_compiler->applyVprRenderer(fullCmd.toStdString()));
 
     const std::string platform = Compiler::getQtPlatformPluginFor(
         Compiler::IsVprGuiCommand(fullCmd.toStdString()));
