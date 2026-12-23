@@ -619,9 +619,6 @@ void MainWindow::openProject(const QString& project, bool delayedOpen,
 
   ReShowWindow(project);
   loadFile(project);
-  // Before the IP replay: its "IP Generate" status can arrive while
-  // projectOpened's handlers still run, and must not be cleared.
-  setStatusAndProgressText(QString{});
   emit projectOpened();
 
   // this should be first in order to keep console visible.
@@ -631,6 +628,11 @@ void MainWindow::openProject(const QString& project, bool delayedOpen,
   showReportsTab();
 
   if (run) startProject(false);
+  // Queued, so it comes after the status of the IP replay that projectOpened's
+  // handlers posted, and the status is always clear once a project is open.
+  QMetaObject::invokeMethod(
+      this, [this]() { setStatusAndProgressText(QString{}); },
+      Qt::QueuedConnection);
 
   // attempt to restore metrics
   if (QLMetricsManager::getInstance()->isEmpty()) {
