@@ -37,6 +37,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -449,9 +450,166 @@ TEST(GuiTestCommands, RightClickRequestsContextMenu) {
   Tcl_DeleteInterp(interp);
 }
 
-// The script view grays finished commands, highlights running ones (all lines
-// of a command that spans several), marks the next one, lists each line's
-// screenshots, and is no test target.
+// A desktop may relabel a standard button, as GNOME does Discard.
+TEST(GuiTestCommands, AStandardDialogButtonIsFoundByItsQtName) {
+  QMessageBox box{QMessageBox::Warning, "Warning", "Discard the changes?",
+                  QMessageBox::Discard | QMessageBox::Cancel};
+  box.button(QMessageBox::Discard)->setText("Close without Saving");
+  box.setModal(true);
+  box.show();
+
+  Tcl_Interp *interp = Tcl_CreateInterp();
+  registerGuiTestCommands(interp);
+  ASSERT_EQ(Tcl_Eval(interp, "gui_dialog button Discard"), TCL_OK)
+      << Tcl_GetStringResult(interp);
+  EXPECT_EQ(box.clickedButton(), box.button(QMessageBox::Discard));
+  Tcl_DeleteInterp(interp);
+}
+
+// A tree item is clicked as a user can: its parents expanded with their
+// arrows, and the view scrolled to it, before it is selected.
+TEST(GuiTestCommands, ATreeItemMustBeExpandedAndScrolledToFirst) {
+  QTreeWidget tree;
+  tree.setObjectName("rtlTree");
+  tree.setFixedHeight(120);
+  auto top = new QTreeWidgetItem(&tree, {"top"});
+  for (int i = 0; i < 40; ++i) new QTreeWidgetItem(top, {QString("u_%1").arg(i)});
+  tree.show();
+
+  Tcl_Interp *interp = Tcl_CreateInterp();
+  registerGuiTestCommands(interp);
+  auto run = [&](const char *command) {
+    const int rc = Tcl_Eval(interp, command);
+    return std::make_pair(rc, std::string(Tcl_GetStringResult(interp)));
+  };
+  EXPECT_EQ(run("gui_select rtlTree u_39"),
+            std::make_pair(int(TCL_ERROR),
+                           std::string("gui_select rtlTree: item 'u_39' is inside "
+                                       "collapsed 'top'; expand it first with "
+                                       "gui_click rtlTree -item top -expand")));
+  EXPECT_EQ(run("gui_scroll_to rtlTree u_39").first, TCL_ERROR);
+  EXPECT_FALSE(top->isExpanded()) << "gui_scroll_to expands nothing";
+  ASSERT_EQ(run("gui_click rtlTree -item top -expand").first, TCL_OK)
+      << Tcl_GetStringResult(interp);
+  EXPECT_TRUE(top->isExpanded());
+  EXPECT_EQ(run("gui_click rtlTree -item top -expand").second,
+            "gui_click rtlTree: item 'top' is already expanded");
+  EXPECT_EQ(run("gui_select rtlTree u_39").second,
+            "gui_select rtlTree: item 'u_39' is scrolled out of view; scroll to "
+            "it first with gui_scroll_to rtlTree u_39");
+  ASSERT_EQ(run("gui_scroll_to rtlTree u_39").first, TCL_OK)
+      << Tcl_GetStringResult(interp);
+  ASSERT_EQ(run("gui_select rtlTree u_39").first, TCL_OK)
+      << Tcl_GetStringResult(interp);
+  EXPECT_EQ(tree.currentItem()->text(0), "u_39");
+  ASSERT_EQ(run("gui_scroll_to rtlTree top").first, TCL_OK);
+  ASSERT_EQ(run("gui_click rtlTree -item top -collapse").first, TCL_OK)
+      << Tcl_GetStringResult(interp);
+  EXPECT_FALSE(top->isExpanded());
+  Tcl_DeleteInterp(interp);
+}
+
+// A filter hides rows with setRowHidden, as the Floorplanning RTL tree does.
+TEST(GuiTestCommands, AHiddenTreeItemCannotBeClicked) {
+  QTreeWidget tree;
+  tree.setObjectName("rtlTree");
+  auto top = new QTreeWidgetItem(&tree, {"top"});
+  new QTreeWidgetItem(top, {"u_0"});
+  new QTreeWidgetItem(top, {"u_1"});
+  top->setExpanded(true);
+  tree.setRowHidden(1, tree.model()->index(0, 0), true);
+  tree.show();
+
+  Tcl_Interp *interp = Tcl_CreateInterp();
+  registerGuiTestCommands(interp);
+  for (const char *command :
+       {"gui_click rtlTree -item u_1", "gui_select rtlTree u_1",
+        "gui_scroll_to rtlTree u_1"}) {
+    EXPECT_EQ(Tcl_Eval(interp, command), TCL_ERROR) << command;
+    const std::string verb = std::string(command).substr(0, std::string(command).find(' '));
+    EXPECT_EQ(std::string(Tcl_GetStringResult(interp)),
+              verb + " rtlTree: item 'u_1' is hidden");
+  }
+  EXPECT_EQ(tree.currentItem(), nullptr) << "nothing was clicked or selected";
+  Tcl_DeleteInterp(interp);
+}
+
+// Qt names a letter key by its capital; a keyboard types it small unless
+// Shift is held.
+TEST(GuiTestCommands, KeyTypesASmallLetterUnlessShiftIsHeld) {
+  QLineEdit field;
+  field.setObjectName("field");
+  field.show();
+  Tcl_Interp *interp = Tcl_CreateInterp();
+  registerGuiTestCommands(interp);
+  for (const char *command : {"gui_key field a", "gui_key field Shift+B"})
+    EXPECT_EQ(Tcl_Eval(interp, command), TCL_OK)
+        << command << ": " << Tcl_GetStringResult(interp);
+  EXPECT_EQ(field.text(), "aB");
+  Tcl_DeleteInterp(interp);
+}
+
+// Two instances can share a name. One hidden by a filter, or inside a
+// collapsed parent, must not shadow the one the user sees.
+TEST(GuiTestCommands, AShownItemWinsOverAHiddenDuplicate) {
+  QTreeWidget tree;
+  tree.setObjectName("rtlTree");
+  auto a = new QTreeWidgetItem(&tree, {"a"});
+  new QTreeWidgetItem(a, {"u_0"});
+  auto b = new QTreeWidgetItem(&tree, {"b"});
+  auto shown = new QTreeWidgetItem(b, {"u_0"});
+  a->setExpanded(true);
+  b->setExpanded(true);
+  tree.setRowHidden(0, tree.model()->index(0, 0), true);
+  tree.show();
+
+  Tcl_Interp *interp = Tcl_CreateInterp();
+  registerGuiTestCommands(interp);
+  for (const char *command :
+       {"gui_click rtlTree -item u_0", "gui_select rtlTree u_0",
+        "gui_scroll_to rtlTree u_0"}) {
+    tree.setCurrentItem(nullptr);
+    EXPECT_EQ(Tcl_Eval(interp, command), TCL_OK)
+        << command << ": " << Tcl_GetStringResult(interp);
+    if (std::string(command).rfind("gui_scroll_to", 0) != 0)
+      EXPECT_EQ(tree.currentItem(), shown) << command;
+  }
+
+  tree.setRowHidden(0, tree.model()->index(0, 0), false);
+  a->setExpanded(false);
+  tree.setCurrentItem(nullptr);
+  EXPECT_EQ(Tcl_Eval(interp, "gui_click rtlTree -item u_0"), TCL_OK)
+      << Tcl_GetStringResult(interp);
+  EXPECT_EQ(tree.currentItem(), shown) << "the one in the collapsed parent";
+  Tcl_DeleteInterp(interp);
+}
+
+// A check click the item turns down must fail, not pass silently.
+TEST(GuiTestCommands, ACheckClickFailsWhenTheStateDoesNotChange) {
+  QTreeWidget tree;
+  tree.setObjectName("rtlTree");
+  auto item = new QTreeWidgetItem(&tree, {"u_0"});
+  item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+  item->setCheckState(0, Qt::Unchecked);
+  tree.show();
+
+  Tcl_Interp *interp = Tcl_CreateInterp();
+  registerGuiTestCommands(interp);
+  ASSERT_EQ(Tcl_Eval(interp, "gui_click rtlTree -item u_0 -check"), TCL_OK)
+      << Tcl_GetStringResult(interp);
+  EXPECT_EQ(item->checkState(0), Qt::Checked);
+
+  QObject::connect(&tree, &QTreeWidget::itemChanged, [](QTreeWidgetItem *i) {
+    const QSignalBlocker block(i->treeWidget());
+    i->setCheckState(0, Qt::Checked);
+  });
+  EXPECT_EQ(Tcl_Eval(interp, "gui_click rtlTree -item u_0 -check"), TCL_ERROR);
+  EXPECT_EQ(std::string(Tcl_GetStringResult(interp)),
+            "gui_click rtlTree: clicking the checkbox of 'u_0' did not change "
+            "it");
+  Tcl_DeleteInterp(interp);
+}
+
 // gui_select refuses a -column that is not a column number.
 TEST(GuiTestCommands, SelectRefusesABadColumn) {
   Tcl_Interp *interp = Tcl_CreateInterp();
@@ -461,6 +619,35 @@ TEST(GuiTestCommands, SelectRefusesABadColumn) {
     EXPECT_EQ(Tcl_Eval(interp, command.c_str()), TCL_ERROR) << column;
     EXPECT_STREQ(Tcl_GetStringResult(interp),
                  "gui_select tree: -column expects a column number");
+  }
+  Tcl_DeleteInterp(interp);
+}
+
+// The commands Floorplanning scenarios use refuse bad arguments before they
+// look for a widget.
+TEST(GuiTestCommands, FloorplanCommandsRefuseBadArguments) {
+  Tcl_Interp *interp = Tcl_CreateInterp();
+  registerGuiTestCommands(interp);
+  const std::pair<const char *, const char *> cases[] = {
+      {"gui_fp_tile_pos 1 2 -offset {1}",
+       "gui_fp_tile_pos: -offset takes {dx dy}, in pixels"},
+      {"gui_fp_tile_pos 1 2 -rect -offset {1 1}",
+       "usage: gui_fp_tile_pos <x> <y> [-rect | -offset {dx dy}]"},
+      {"gui_fp_tile_pos a 2", "gui_fp_tile_pos: x and y must be integers"},
+      {"gui_key grid NoSuchKey", "gui_key grid: 'NoSuchKey' is not one key"},
+      {"gui_scroll_to tree", "usage: gui_scroll_to <objName> <itemText>"},
+      {"gui_click tree -item top -expand -double",
+       "gui_click tree: -expand and -collapse are for a single left click on an "
+       "-item"},
+      {"gui_wheel grid 1 2 x", "gui_wheel grid: x, y and steps must be integers"},
+      {"gui_drag grid 1 2 3 4 -button side",
+       "gui_drag grid: -button must be left, middle or right"},
+      {"gui_click tree -check", "gui_click tree: -check is for a single left "
+                                "click on an -item"},
+  };
+  for (const auto &[command, message] : cases) {
+    EXPECT_EQ(Tcl_Eval(interp, command), TCL_ERROR) << command;
+    EXPECT_STREQ(Tcl_GetStringResult(interp), message) << command;
   }
   Tcl_DeleteInterp(interp);
 }
@@ -568,6 +755,9 @@ TEST(GuiTestCommandsDeathTest, DialogOpeningDuringGuiDialogIsAnsweredFirst) {
       testing::ExitedWithCode(0), "PASS: ");
 }
 
+// The script view grays finished commands, highlights running ones (all lines
+// of a command that spans several), marks the next one, lists each line's
+// screenshots, and is no test target.
 TEST(GuiTestScriptView, ShowsProgressByCommand) {
   const QVector<GuiTestScriptView::Span> commands{
       {2, 1}, {4, 2}, {6, 1}, {7, 1}};

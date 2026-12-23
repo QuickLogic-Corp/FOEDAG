@@ -17,9 +17,17 @@ DeviceGridWidget::DeviceGridWidget(QWidget* parent)
     : QWidget(parent)
     , m_moveAnimation(this)
 {
+  setObjectName("fpDeviceGrid");
   setAutoFillBackground(false);
   setMouseTracking(true);
   connect(&m_moveAnimation, &PointAnimation::pointChanged, this, &DeviceGridWidget::setWorldCenter);
+}
+
+QRect DeviceGridWidget::tileRect(int col, int row) const
+{
+  const QRectF world = Tile::buildRect(Tile::Index{col, row});
+  return QRectF(worldToScreenCoord(world.topLeft()), worldToScreenCoord(world.bottomRight()))
+      .toAlignedRect();
 }
 
 bool DeviceGridWidget::isSaveQdcAllowed() const

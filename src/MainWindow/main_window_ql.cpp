@@ -83,6 +83,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "Compiler/QLSettingsManager.h"
 #include <QDateTime>
 
+#include "GuiTestFramework/GuiTestMode.h"
 #include "FloorPlanning/FloorPlanningWidget.h"
 #include "FloorPlanning/SynthResourceExtractor.h"
 #include "FloorPlanning/v2/AtomSets.h"
@@ -627,7 +628,11 @@ void MainWindow::openProject(const QString& project, bool delayedOpen,
   showReportsTab();
 
   if (run) startProject(false);
-  setStatusAndProgressText(QString{});
+  // Queued, so it comes after the status of the IP replay that projectOpened's
+  // handlers posted, and the status is always clear once a project is open.
+  QMetaObject::invokeMethod(
+      this, [this]() { setStatusAndProgressText(QString{}); },
+      Qt::QueuedConnection);
 
   // attempt to restore metrics
   if (QLMetricsManager::getInstance()->isEmpty()) {
@@ -3227,6 +3232,7 @@ void MainWindow::floorPlanningActionTriggered()
     }
 
 
+    FOEDAG::GuiTestMode::fixWindowSize(m_floorPlanningWidget);
     m_floorPlanningWidget->show();
 
   } else {

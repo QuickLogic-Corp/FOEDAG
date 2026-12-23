@@ -571,6 +571,15 @@ const DeviceGrid::IssuesPtr& DeviceGrid::checkIssues()
     };
     std::map<std::string, OwnLogicGap> unassignedOwnLogic;
 
+    const Tile::Index lastTile = m_descriptor
+                                     ? Tile::Index{m_descriptor->columns(), m_descriptor->rows()}
+                                     : Tile::Index{};
+    // Half a tile of slack: region bounds are floating point, and snap to whole tiles.
+    const double slack = 0.5 * Tile::unitPx();
+    const QRectF deviceRect = getAlignedRect(Tile::Index{1, 1}, lastTile)
+                                  .normalized()
+                                  .adjusted(-slack, -slack, slack, slack);
+
     for (const auto& [partitionId, partition]: m_partitions) {
         // element presence
         if (partition->elements().empty()) {
@@ -595,6 +604,15 @@ const DeviceGrid::IssuesPtr& DeviceGrid::checkIssues()
         for (const auto& [regionId, region]: partition->regions()) {
             if (region->tiles().empty()) {
                 m_issues->errors.insert({"Partition '" + partition->name() + "' has region with no any tiles", ""});
+            } else if (!deviceRect.contains(region->rect().normalized())) {
+                m_issues->warnings.insert({"Partition '" + partition->name() +
+                                               "' has a region partly outside the device",
+                                           "The device ends at tile (" +
+                                               std::to_string(lastTile.col) + "," +
+                                               std::to_string(lastTile.row) +
+                                               "). The part of the region beyond its edge holds "
+                                               "no tiles and is ignored. The .qdc may be written "
+                                               "for a bigger device."});
             }
         }
         // [aurora2#1725] required vs. available resources. dsp and bram are exact -- one atom

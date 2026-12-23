@@ -16,6 +16,7 @@
 #include <QPoint>
 #include <QApplication>
 #include <QItemSelectionModel>
+#include <QLabel>
 #include <QLineEdit>
 #include <QSplitter>
 #include <QToolBar>
@@ -243,12 +244,14 @@ bool test_partition(const fp_v2::Tile::Index& bottomLeftIndex, const fp_v2::Tile
 
     device.addPartition(partition);
 
+    QTemporaryDir dir;
+    const std::string path = dir.filePath(QString::fromStdString(expectedRegionStr + ".qdc")).toStdString();
     fp_v2::QdcSerializer qdc;
-    qdc.save(device, expectedRegionStr+".qdc");
+    qdc.save(device, path);
 
     fp_v2::DeviceGrid newDevice(descriptor);
 
-    std::vector<std::string> lines = qdc.readCommands(expectedRegionStr+".qdc");
+    std::vector<std::string> lines = qdc.readCommands(path);
     qdc.load(newDevice, lines);
 
     if(2 != lines.size() || lines[0] != fp_v2::QdcSerializer::kVersionHeader) {
@@ -1642,6 +1645,40 @@ TEST(FloorplanIssues, ARegionWithRoomToSpareIsNoIssueAtAll)
     EXPECT_FALSE(mentions(issues->warnings, "little packing slack"));
 }
 
+TEST(FloorplanIssues, ARegionPartlyOutsideTheDeviceIsAWarning)
+{
+    // Its tiles beyond the edge do not exist, so the region is smaller than the .qdc says.
+
+    const std::string outside = "'p' has a region partly outside the device";
+    const auto check = [](const fp_v2::Tile::Index& bottomLeft, const fp_v2::Tile::Index& topRight) {
+        fp_v2::DeviceGrid device(genTestDescriptor());
+        const auto partition = std::make_shared<fp_v2::Partition>(device.context(), "p");
+        device.addPartition(partition);
+        device.restoreRegion(partition, bottomLeft, topRight);
+        return *device.checkIssues();
+    };
+    const int right = genTestDescriptor()->columns();
+    const int top = genTestDescriptor()->rows();
+
+    EXPECT_FALSE(mentions(check({1, 1}, {right, top}).warnings, outside));
+    EXPECT_TRUE(mentions(check({2, 2}, {right + 1, 4}).warnings, outside));
+    EXPECT_TRUE(mentions(check({2, 2}, {4, top + 1}).warnings, outside));
+    EXPECT_TRUE(mentions(check({0, 2}, {4, 4}).warnings, outside));
+    EXPECT_TRUE(mentions(check({2, 0}, {4, 4}).warnings, outside));
+
+    // Wholly outside, it has no tile: the error says so, and the warning would only repeat it.
+    const auto off = check({right + 5, top + 5}, {right + 9, top + 9});
+    EXPECT_TRUE(mentions(off.errors, "'p' has region with no any tiles"));
+    EXPECT_FALSE(mentions(off.warnings, outside));
+}
+
+TEST(FloorplanIssues, AGridWithNoDeviceHasNoIssues)
+{
+    fp_v2::DeviceGrid device;
+    EXPECT_TRUE(device.checkIssues()->errors.empty());
+    EXPECT_TRUE(device.checkIssues()->warnings.empty());
+}
+
 namespace {
 
 // One partition naming `paths`, constrained to clb(2,2):clb(2,9).
@@ -3017,6 +3054,25 @@ TEST(DeviceGridMouse, AddRegionDrawsOneRegionThenSwitchesOff)
     EXPECT_EQ(f.regionCount(), 1u) << "a second region needs a second press of +";
 }
 
+// U-003: tileRect gives the pixels gui_fp_tile_pos reports. A drag from just
+// outside tile (2,2) to just outside tile (4,4), after a zoom-fit, draws a
+// region of exactly those tiles.
+TEST(DeviceGridMouse, ADragAroundTileRectsDrawsThoseTiles)
+{
+    GridFixture f;
+    f.grid.createNewPartition("p1");
+    f.grid.zoomFit();
+    f.grid.setDrawRegionMode(true);
+    const QRect bottomLeft = f.grid.tileRect(2, 2);
+    const QRect topRight = f.grid.tileRect(4, 4);
+    leftDrag(&f.grid, QPointF(bottomLeft.left() - 1, bottomLeft.bottom() + 1),
+             QPointF(topRight.right() + 1, topRight.top() - 1));
+    ASSERT_EQ(f.regionCount(), 1u);
+    const fp_v2::RegionPtr region = f.partitions.begin()->second->regions().begin()->second;
+    EXPECT_TRUE(region->bottomLeftTileIndex() == (fp_v2::Tile::Index{2, 2}));
+    EXPECT_TRUE(region->topRightTileIndex() == (fp_v2::Tile::Index{4, 4}));
+}
+
 TEST(DeviceGridMouse, AStrayClickInAddRegionModeKeepsTheMode)
 {
     GridFixture f;
@@ -3524,4 +3580,101 @@ TEST(OwnerTable, WrongTypedEntriesAreSkippedNotAnException)
     EXPECT_EQ(table.instances, (std::vector<std::string>{"core"}));
     EXPECT_EQ(table.atomNames.at("core"), (std::vector<std::string>{"y", "z"}));
     EXPECT_EQ(table.atomTypes.at("z"), "") << "a type that is not a string is unknown";
+}
+
+TEST(PointAnimation, WithoutAnimationsTheSameTargetMovesTheViewAgain)
+{
+    const QVariant before = qApp->property("disableAnimations");
+    qApp->setProperty("disableAnimations", true);
+    fp_v2::PointAnimation animation(nullptr);
+    QSignalSpy moved(&animation, &fp_v2::PointAnimation::pointChanged);
+    animation.start(QPointF(0, 0), QPointF(5, 5));
+    animation.start(QPointF(9, 9), QPointF(5, 5));
+    qApp->setProperty("disableAnimations", before);
+    ASSERT_EQ(moved.count(), 2);
+    EXPECT_EQ(moved.at(1).at(0).toPointF(), QPointF(5, 5));
+}
+
+namespace {
+
+// The Name cell of `name` in the partitions table, or null.
+QTableWidgetItem* partitionNameCell(QTableWidget* table, const QString& name)
+{
+    const QList<QTableWidgetItem*> hits = table->findItems(name, Qt::MatchExactly);
+    return hits.isEmpty() ? nullptr : hits.first();
+}
+
+// Renames as an edit in the table does, and returns the warning it showed, if any.
+QString renamePartition(QTableWidget* table, const QString& from, const QString& to)
+{
+    QString warning;
+    QTimer::singleShot(0, [&warning]() {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            warning = box->text();
+            box->close();
+        }
+    });
+    QTableWidgetItem* cell = partitionNameCell(table, from);
+    EXPECT_NE(cell, nullptr) << "no partition " << from.toStdString();
+    if (cell) cell->setText(to);
+    qApp->processEvents();
+    return warning;
+}
+
+}  // namespace
+
+TEST(FloorplanPartitionName, AnEmptyOrBlankNameIsRefused)
+{
+    fp_v2::FloorPlanningWidget panel(QStringLiteral("name-test"));
+    prepare(panel, 1366);
+    panel.findChild<fp_v2::DeviceGridWidget*>()->createNewPartition("p1");
+    auto* list = panel.findChild<fp_v2::PartitionsListWidget*>();
+    auto* table = list->findChild<QTableWidget*>();
+    QSignalSpy renamed(list, &fp_v2::PartitionsListWidget::partitionRenamed);
+
+    for (const QString& blank : {QString{}, QString("   ")}) {
+        EXPECT_EQ(renamePartition(table, "p1", blank), "");
+        EXPECT_NE(partitionNameCell(table, "p1"), nullptr)
+            << "'" << blank.toStdString() << "' replaced the name";
+    }
+    EXPECT_EQ(renamed.count(), 0);
+}
+
+TEST(FloorplanPartitionName, TheHeadingShowsTheNewName)
+{
+    fp_v2::FloorPlanningWidget panel(QStringLiteral("name-test"));
+    prepare(panel, 1366);
+    panel.findChild<fp_v2::DeviceGridWidget*>()->createNewPartition("p1");
+    auto* table = panel.findChild<fp_v2::PartitionsListWidget*>()->findChild<QTableWidget*>();
+    auto* heading = panel.findChild<QLabel*>("fpPartitionRtlHeading");
+    ASSERT_NE(heading, nullptr);
+    ASSERT_TRUE(heading->text().contains("p1")) << heading->text().toStdString();
+
+    EXPECT_EQ(renamePartition(table, "p1", "p_core"), "");
+    EXPECT_TRUE(heading->text().contains("p_core")) << heading->text().toStdString();
+    EXPECT_FALSE(heading->text().contains("p1")) << heading->text().toStdString();
+}
+
+// The names in use follow each rename: the new name is taken, the old one is free.
+TEST(FloorplanPartitionName, ARenameTakesTheNewNameAndFreesTheOldOne)
+{
+    fp_v2::FloorPlanningWidget panel(QStringLiteral("name-test"));
+    prepare(panel, 1366);
+    auto* grid = panel.findChild<fp_v2::DeviceGridWidget*>();
+    grid->createNewPartition("p1");
+    grid->createNewPartition("p2");
+    auto* table = panel.findChild<fp_v2::PartitionsListWidget*>()->findChild<QTableWidget*>();
+
+    EXPECT_TRUE(renamePartition(table, "p2", "p1").contains("already in use"));
+    EXPECT_NE(partitionNameCell(table, "p2"), nullptr);
+
+    EXPECT_EQ(renamePartition(table, "p1", "p_a"), "");
+    EXPECT_TRUE(renamePartition(table, "p2", "p_a").contains("already in use"))
+        << "a second partition took the renamed one's new name";
+    EXPECT_NE(partitionNameCell(table, "p2"), nullptr);
+
+    EXPECT_EQ(renamePartition(table, "p2", "p1"), "") << "the old name is free again";
+    EXPECT_NE(partitionNameCell(table, "p_a"), nullptr);
+    EXPECT_NE(partitionNameCell(table, "p1"), nullptr);
+    EXPECT_EQ(partitionNameCell(table, "p2"), nullptr);
 }

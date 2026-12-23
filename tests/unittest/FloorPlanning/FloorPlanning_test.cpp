@@ -6,6 +6,7 @@
 #include <FloorPlanning/SynthResourceExtractor.h>
 
 #include <QPoint>
+#include <QTemporaryDir>
 
 #include <filesystem>
 #include <fstream>
@@ -220,12 +221,14 @@ bool test_partition(const fp::Tile::Index& bottomLeftIndex, const fp::Tile::Inde
 
     device.addPartition(partition);
 
+    QTemporaryDir dir;
+    const std::string path = dir.filePath(QString::fromStdString(expectedRegionStr + ".qdc")).toStdString();
     fp::QdcSerializer qdc;
-    qdc.save(device, expectedRegionStr+".qdc");
+    qdc.save(device, path);
 
     fp::DeviceGrid newDevice(descriptor);
 
-    std::vector<std::string> lines = qdc.readCommands(expectedRegionStr+".qdc");
+    std::vector<std::string> lines = qdc.readCommands(path);
     qdc.load(newDevice, lines);
 
     if(1 != lines.size()) {
