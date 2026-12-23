@@ -178,6 +178,30 @@ TEST_F(IpInstanceVersionClash, VersionCaseIsIgnored) {
   EXPECT_EQ(ipGen->GetIPInstance("shared"), again);
 }
 
+// remove_ip and delete_ip of a name no instance has: a Tcl error, not a crash.
+TEST_F(IpInstanceVersionClash, RemovingAnUnknownModuleIsATclError) {
+  // remove_ip only looks at the instance when there is a project manager.
+  ProjectManager* pm = new ProjectManager{};
+  compiler->setGuiTclSync(new TclCommandIntegration{pm, nullptr});
+  ASSERT_TRUE(ipGen->RegisterCommands(&interp, true));
+  IPInstance* real = Make(v1, "v1_0", true);
+  ASSERT_TRUE(ipGen->AddIPInstance(real));
+
+  for (const std::string command : {"remove_ip", "delete_ip"}) {
+    int code = TCL_OK;
+    interp.evalCmd(command + " nosuch", &code);
+    EXPECT_EQ(code, TCL_ERROR) << command;
+    const std::string result = Tcl_GetStringResult(interp.getInterp());
+    EXPECT_NE(result.find("'nosuch'"), std::string::npos) << result;
+  }
+  EXPECT_EQ(ipGen->GetIPInstance("shared"), real);
+
+  int code = TCL_ERROR;
+  interp.evalCmd("remove_ip shared", &code);
+  EXPECT_EQ(code, TCL_OK);
+  EXPECT_TRUE(ipGen->IPInstances().empty());
+}
+
 // The Configure IP dialog's preview (configure_ip -template) must not add an
 // instance, nor replace one of the same module name.
 TEST(IPGenerate, PreviewIsKeptApartFromInstances) {
