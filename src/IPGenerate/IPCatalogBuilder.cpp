@@ -95,6 +95,14 @@ bool IPCatalogBuilder::buildLiteXCatalog(
                              : buildLiteXIPFromGenerator(catalog, entry);
         if (res == false) {
           result = false;
+#ifdef __APPLE__
+          // Every other generator would fail with the same message.
+          if (!namesOnly &&
+              IPCatalog::getPythonPath(
+                  m_compiler->GetIPGenerator()->EnvsPath())
+                  .empty())
+            return false;
+#endif
         } else if (IPDefinition* def =
                        catalog->Definition(ipNameFromGeneratorPath(entry))) {
           // Only on success: a build refused as a cross-root duplicate must
@@ -331,6 +339,10 @@ bool IPCatalogBuilder::buildLiteXIPFromGenerator(
   // Find path to litex enabled python interpreter
   std::filesystem::path pythonPath = IPCatalog::getPythonPath(m_compiler->GetIPGenerator()->EnvsPath());
   if (pythonPath.empty()) {
+#ifdef __APPLE__
+    m_compiler->ErrorMessage("IP Catalog, " + IPCatalog::noPythonMessage());
+    return false;
+#else
     std::filesystem::path python3Path = FileUtils::LocateExecFile("python3");
     if (python3Path.empty()) {
       m_compiler->ErrorMessage(
@@ -350,6 +362,7 @@ bool IPCatalogBuilder::buildLiteXIPFromGenerator(
           "'. Some IP Catalog features might not work with this "
           "interpreter.\n");
     }
+#endif
   }
 
   std::ostringstream help;

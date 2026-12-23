@@ -452,6 +452,20 @@ IPGenerator::IPGenerator(const std::filesystem::path& installDir, IPCatalog* cat
   }
 }
 
+std::map<std::string, std::string> IPGenerator::environment() const
+{
+  auto environment = m_environment;
+#ifdef __APPLE__
+  const auto python = IPCatalog::getPythonPath(EnvsPath());
+  if (python.parent_path() != EnvsPath() / "litex" / "bin") {
+    for (const auto& [name, value] :
+         IPCatalog::systemPythonEnvironment(EnvsPath()))
+      environment[name] = value;
+  }
+#endif
+  return environment;
+}
+
 void IPGenerator::shareContext()
 {
   std::filesystem::path ipBuildPath = GetProjectIPsPath() / "quicklogic" / "ip";
@@ -814,6 +828,14 @@ bool IPGenerator::RegisterCommands(TclInterpreter* interp, bool batchMode) {
           ip_name, mod_name, parameters, generator->TargetDeviceKey(),
           &whyNot);
       if (copyVersionDir.empty()) {
+#ifdef __APPLE__
+        if (IPCatalog::getPythonPath(generator->EnvsPath()).empty()) {
+          compiler->ErrorMessage("IP " + ip_name + " could not be loaded: " +
+                                 IPCatalog::noPythonMessage());
+          ok = false;
+          return TCL_ERROR;
+        }
+#endif
         compiler->ErrorMessage(
             "Unknown IP: " + ip_name +
             (whyNot.empty() ? std::string() : ". " + whyNot));
@@ -949,8 +971,10 @@ bool IPGenerator::RegisterCommands(TclInterpreter* interp, bool batchMode) {
   auto remove_ip = [](void* clientData, Tcl_Interp* interp, int argc,
                       const char* argv[]) -> int {
     IPGenerator* generator = (IPGenerator*)clientData;
-    if (argc > 1) {
-      generator->RemoveIPInstance(argv[1]);
+    if (argc > 1 && !generator->RemoveIPInstance(argv[1])) {
+      generator->GetCompiler()->ErrorMessage(
+          "remove_ip: no IP instance named '" + std::string(argv[1]) + "'");
+      return TCL_ERROR;
     }
 
     return TCL_OK;
@@ -960,8 +984,10 @@ bool IPGenerator::RegisterCommands(TclInterpreter* interp, bool batchMode) {
   auto delete_ip = [](void* clientData, Tcl_Interp* interp, int argc,
                       const char* argv[]) -> int {
     IPGenerator* generator = (IPGenerator*)clientData;
-    if (argc > 1) {
-      generator->DeleteIPInstance(argv[1]);
+    if (argc > 1 && !generator->DeleteIPInstance(argv[1])) {
+      generator->GetCompiler()->ErrorMessage(
+          "delete_ip: no IP instance named '" + std::string(argv[1]) + "'");
+      return TCL_ERROR;
     }
 
     return TCL_OK;
@@ -1301,8 +1327,11 @@ void IPGenerator::RemoveIPInstance(IPInstance* instance) {
   }
 }
 
-void IPGenerator::RemoveIPInstance(const std::string& moduleName) {
-  RemoveIPInstance(GetIPInstance(moduleName));
+bool IPGenerator::RemoveIPInstance(const std::string& moduleName) {
+  IPInstance* instance = GetIPInstance(moduleName);
+  if (!instance) return false;
+  RemoveIPInstance(instance);
+  return true;
 }
 
 void IPGenerator::DeleteIPInstance(IPInstance* instance) {
@@ -1321,8 +1350,11 @@ void IPGenerator::DeleteIPInstance(IPInstance* instance) {
   RemoveIPInstance(instance);
 }
 
-void IPGenerator::DeleteIPInstance(const std::string& moduleName) {
-  DeleteIPInstance(GetIPInstance(moduleName));
+bool IPGenerator::DeleteIPInstance(const std::string& moduleName) {
+  IPInstance* instance = GetIPInstance(moduleName);
+  if (!instance) return false;
+  DeleteIPInstance(instance);
+  return true;
 }
 
 bool IPGenerator::Generate() {
@@ -1472,6 +1504,12 @@ bool IPGenerator::Generate() {
         // Find path to litex enabled python interpreter
         std::filesystem::path pythonPath = IPCatalog::getPythonPath(m_compiler->GetIPGenerator()->EnvsPath());
         if (pythonPath.empty()) {
+#ifdef __APPLE__
+          m_compiler->ErrorMessage("IP Generate, " +
+                                   IPCatalog::noPythonMessage());
+          dropCache();
+          return false;
+#else
           std::filesystem::path python3Path =
               FileUtils::LocateExecFile("python3");
           if (python3Path.empty()) {
@@ -1489,6 +1527,7 @@ bool IPGenerator::Generate() {
                 "'. Some IP Catalog features might not work with this "
                 "interpreter.\n");
           }
+#endif
         }
 
         StringVector args{executable.string(), "--build", "--json",

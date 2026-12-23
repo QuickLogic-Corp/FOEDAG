@@ -152,7 +152,8 @@ class IPGenerator {
 
   void setIpOutputLocation(const std::string& moduleName, const std::string& version, const std::filesystem::path& ipOutputLocation);
   void shareContext();
-  const std::map<std::string, std::string>& environment() const { return m_environment; }
+  // The environment to run a generator with.
+  std::map<std::string, std::string> environment() const;
   
   std::filesystem::path EnvsPath() const;
   std::filesystem::path IPCatalogPath() const;
@@ -195,9 +196,10 @@ class IPGenerator {
   FOEDAG::Value* GetCatalogParam(IPInstance* instance,
                                  const std::string& paramName);
   void RemoveIPInstance(IPInstance* instance);
-  void RemoveIPInstance(const std::string& moduleName);
+  // The overloads taking a name return false if no instance has it.
+  bool RemoveIPInstance(const std::string& moduleName);
   void DeleteIPInstance(IPInstance* instance);
-  void DeleteIPInstance(const std::string& moduleName);
+  bool DeleteIPInstance(const std::string& moduleName);
   void ResetIPList() {
     m_instances.erase(m_instances.begin(), m_instances.end());
   }

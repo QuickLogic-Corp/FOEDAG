@@ -26,7 +26,7 @@ https://www.computerhope.com/issues/ch000549.htm#windows11
 
 ## Install all the below mentioned packages
 ```
-pacman -S --needed base-devel mingw-w64-x86_64-toolchain git mingw-w64-x86_64-cmake mingw-w64-x86_64-qt5-base-debug mingw-w64-x86_64-qt5 mingw-w64-x86_64-swig mingw-w64-x86_64-qt5-declarative-debug mingw-w64-x86_64-tcl mingw-w64-x86_64-zlib
+pacman -S --needed base-devel mingw-w64-x86_64-toolchain git mingw-w64-x86_64-cmake mingw-w64-x86_64-qt6-base mingw-w64-x86_64-qt6-base-debug mingw-w64-x86_64-tcl mingw-w64-x86_64-zlib
 ```
 
 If you see errors  like below:
