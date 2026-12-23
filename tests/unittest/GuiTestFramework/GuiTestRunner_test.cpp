@@ -538,6 +538,32 @@ TEST(GuiTestCommands, AHiddenTreeItemCannotBeClicked) {
   Tcl_DeleteInterp(interp);
 }
 
+// A check click the item turns down must fail, not pass silently.
+TEST(GuiTestCommands, ACheckClickFailsWhenTheStateDoesNotChange) {
+  QTreeWidget tree;
+  tree.setObjectName("rtlTree");
+  auto item = new QTreeWidgetItem(&tree, {"u_0"});
+  item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+  item->setCheckState(0, Qt::Unchecked);
+  tree.show();
+
+  Tcl_Interp *interp = Tcl_CreateInterp();
+  registerGuiTestCommands(interp);
+  ASSERT_EQ(Tcl_Eval(interp, "gui_click rtlTree -item u_0 -check"), TCL_OK)
+      << Tcl_GetStringResult(interp);
+  EXPECT_EQ(item->checkState(0), Qt::Checked);
+
+  QObject::connect(&tree, &QTreeWidget::itemChanged, [](QTreeWidgetItem *i) {
+    const QSignalBlocker block(i->treeWidget());
+    i->setCheckState(0, Qt::Checked);
+  });
+  EXPECT_EQ(Tcl_Eval(interp, "gui_click rtlTree -item u_0 -check"), TCL_ERROR);
+  EXPECT_EQ(std::string(Tcl_GetStringResult(interp)),
+            "gui_click rtlTree: clicking the checkbox of 'u_0' did not change "
+            "it");
+  Tcl_DeleteInterp(interp);
+}
+
 TEST(GuiTestCommands, SelectRefusesABadColumn) {
   Tcl_Interp *interp = Tcl_CreateInterp();
   registerGuiTestCommands(interp);

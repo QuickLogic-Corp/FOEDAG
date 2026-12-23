@@ -712,6 +712,8 @@ int guiClick(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
 
   QWidget *target = mouseTarget(w);
   QPoint pos = target->rect().center();
+  QPersistentModelIndex checked;
+  QVariant checkedBefore;
   if (o.values.contains("-at")) {
     const QStringList xy =
         o.values.value("-at").split(' ', Qt::SkipEmptyParts);
@@ -767,6 +769,8 @@ int guiClick(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
         return fail(interp, QString("gui_click %1: item '%2' has no checkbox")
                                 .arg(name, item));
       pos = checkIndicatorRect(view, index).center();
+      checked = index;
+      checkedBefore = index.data(Qt::CheckStateRole);
     }
   }
 
@@ -806,6 +810,10 @@ int guiClick(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
     sendMouse(target, QEvent::MouseButtonRelease, pos, Qt::LeftButton,
               Qt::NoButton);
   }
+  if (checked.isValid() && checked.data(Qt::CheckStateRole) == checkedBefore)
+    return fail(interp, QString("gui_click %1: clicking the checkbox of '%2' "
+                                "did not change it")
+                            .arg(name, o.values.value("-item")));
   return succeed(interp);
 }
 
