@@ -1233,9 +1233,13 @@ int guiKey(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
   focusForTyping(w);
   const Qt::Key key = sequence[0].key();
   const Qt::KeyboardModifiers mods = sequence[0].keyboardModifiers();
-  const QString text = (mods & ~Qt::ShiftModifier) || key >= Qt::Key_Escape
-                           ? QString{}
-                           : QString{QChar(int(key))};
+  // Qt names a letter key by its capital, so without Shift it types the small
+  // letter, as a keyboard does.
+  QString text;
+  if (!(mods & ~Qt::ShiftModifier) && key < Qt::Key_Escape) {
+    text = QChar(int(key));
+    if (!(mods & Qt::ShiftModifier)) text = text.toLower();
+  }
   // Through the window, as typed: a shortcut such as Ctrl+S fires, and the
   // key goes to the focused widget otherwise.
   QPointer<QWindow> window = w->window()->windowHandle();

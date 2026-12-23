@@ -538,6 +538,21 @@ TEST(GuiTestCommands, AHiddenTreeItemCannotBeClicked) {
   Tcl_DeleteInterp(interp);
 }
 
+// Qt names a letter key by its capital; a keyboard types it small unless
+// Shift is held.
+TEST(GuiTestCommands, KeyTypesASmallLetterUnlessShiftIsHeld) {
+  QLineEdit field;
+  field.setObjectName("field");
+  field.show();
+  Tcl_Interp *interp = Tcl_CreateInterp();
+  registerGuiTestCommands(interp);
+  for (const char *command : {"gui_key field a", "gui_key field Shift+B"})
+    EXPECT_EQ(Tcl_Eval(interp, command), TCL_OK)
+        << command << ": " << Tcl_GetStringResult(interp);
+  EXPECT_EQ(field.text(), "aB");
+  Tcl_DeleteInterp(interp);
+}
+
 // Two instances can share a name. One hidden by a filter, or inside a
 // collapsed parent, must not shadow the one the user sees.
 TEST(GuiTestCommands, AShownItemWinsOverAHiddenDuplicate) {
