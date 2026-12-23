@@ -48,6 +48,7 @@ extern "C" {
 #include <QLabel>
 #include <QLineEdit>
 #include <QMainWindow>
+#include <QMap>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMetaEnum>
@@ -672,7 +673,7 @@ int guiClick(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
       o.positional.size() != 1)
     return fail(interp,
                 "usage: gui_click <objName> [-item <text> [-check | -expand | "
-                "-collapse]] [-at {x y}] [-button left|right] [-double] [-ctrl] "
+                "-collapse]] [-at {x y}] [-button left|middle|right] [-double] [-ctrl] "
                 "| gui_click <dock> -tab");
   const QString name = o.positional.first();
   if (o.flags.contains("-tab")) {
@@ -682,10 +683,11 @@ int guiClick(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
     return clickDockTab(interp, name);
   }
   const QString button = o.values.value("-button", "left");
-  if (button != "left" && button != "right")
-    return fail(interp, QString("gui_click %1: -button must be left or right")
-                            .arg(name));
-  if (button == "right" && o.flags.contains("-double"))
+  if (button != "left" && button != "middle" && button != "right")
+    return fail(interp,
+                QString("gui_click %1: -button must be left, middle or right")
+                    .arg(name));
+  if (button != "left" && o.flags.contains("-double"))
     return fail(interp,
                 QString("gui_click %1: -double is for the left button only")
                     .arg(name));
@@ -793,10 +795,11 @@ int guiClick(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
     rightClick(target, pos);
     return succeed(interp);
   }
-  sendMouse(target, QEvent::MouseButtonPress, pos, Qt::LeftButton,
-            Qt::LeftButton, mods);
-  sendMouse(target, QEvent::MouseButtonRelease, pos, Qt::LeftButton,
-            Qt::NoButton, mods);
+  const Qt::MouseButton pressed =
+      button == "middle" ? Qt::MiddleButton : Qt::LeftButton;
+  sendMouse(target, QEvent::MouseButtonPress, pos, pressed, pressed, mods);
+  sendMouse(target, QEvent::MouseButtonRelease, pos, pressed, Qt::NoButton,
+            mods);
   if (dbl) {
     sendMouse(target, QEvent::MouseButtonDblClick, pos, Qt::LeftButton,
               Qt::LeftButton);
@@ -1076,14 +1079,17 @@ int guiDrag(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
   if (!parseOptions(argc, argv, {"-button"}, {}, &o, &error) ||
       o.positional.size() != 5)
     return fail(interp, "usage: gui_drag <objName> <x1> <y1> <x2> <y2> "
-                        "[-button left|right]");
+                        "[-button left|middle|right]");
   const QString name = o.positional.first();
   const QString buttonName = o.values.value("-button", "left");
-  if (buttonName != "left" && buttonName != "right")
-    return fail(interp, QString("gui_drag %1: -button must be left or right")
-                            .arg(name));
-  const Qt::MouseButton button =
-      buttonName == "left" ? Qt::LeftButton : Qt::RightButton;
+  const QMap<QString, Qt::MouseButton> buttons{{"left", Qt::LeftButton},
+                                               {"middle", Qt::MiddleButton},
+                                               {"right", Qt::RightButton}};
+  if (!buttons.contains(buttonName))
+    return fail(interp,
+                QString("gui_drag %1: -button must be left, middle or right")
+                    .arg(name));
+  const Qt::MouseButton button = buttons.value(buttonName);
   int c[4];
   for (int i = 0; i < 4; ++i) {
     bool ok{false};

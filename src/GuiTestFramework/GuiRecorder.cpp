@@ -906,7 +906,9 @@ void GuiRecorder::onGridRelease(QObject *watched, const QMouseEvent *event) {
   m_gridPress = nullptr;
   const QPoint to = event->position().toPoint();
   const QString from = tileWord(m_gridPressTile, m_gridPressPos - m_gridPressCentre);
-  const QString button = event->button() == Qt::RightButton ? " -button right" : "";
+  const QString button = event->button() == Qt::RightButton    ? " -button right"
+                         : event->button() == Qt::MiddleButton ? " -button middle"
+                                                               : "";
   const QString name = tclWord(grid->objectName());
   if (to == m_gridPressPos) {
     offer(grid, {"gui_click " + name + " -at " + from + button}, false);
@@ -951,10 +953,21 @@ void GuiRecorder::onWheel(QObject *watched, const QWheelEvent *event) {
   if (!lines.isEmpty()) offer(grid, lines, false, {}, key);
 }
 
-// Return that does more than finish the text: it commits an item view's
-// in-place editor, or acts in a field that sets kRecordReturnProperty, such as
-// Floorplanning's Find atom. Elsewhere gui_set_text alone replays the edit.
+// An arrow key on the Floorplanning grid, which pans it. Return that does more
+// than finish the text: it commits an item view's in-place editor, or acts in a
+// field that sets kRecordReturnProperty, such as Floorplanning's Find atom.
+// Elsewhere gui_set_text alone replays the edit.
 void GuiRecorder::onKey(QObject *watched, const QKeyEvent *event) {
+  if (QWidget *grid = tileGrid(watched);
+      grid && !(event->modifiers() & ~Qt::KeypadModifier) &&
+      QSet<int>{Qt::Key_Left, Qt::Key_Right, Qt::Key_Up, Qt::Key_Down}.contains(
+          event->key())) {
+    offer(grid,
+          {"gui_key " + tclWord(grid->objectName()) + " " +
+           QKeySequence(event->key()).toString(QKeySequence::PortableText)},
+          false);
+    return;
+  }
   auto widget = qobject_cast<QWidget *>(watched);
   if (!widget || event->modifiers() & ~Qt::KeypadModifier ||
       (event->key() != Qt::Key_Return && event->key() != Qt::Key_Enter))

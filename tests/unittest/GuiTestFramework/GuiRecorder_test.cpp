@@ -725,6 +725,47 @@ TEST_F(GuiRecorderTest, GridInputIsRecordedByTile) {
                   "gui_wheel fpDeviceGrid {*}[gui_fp_tile_pos 12 12] 1"}));
 }
 
+// The middle button and the arrow keys pan the grid. They are recorded as such,
+// and replay as a pan: with Add region on, a left drag would draw a region.
+TEST_F(GuiRecorderTest, MiddleButtonAndArrowKeyPansRecordAndReplay) {
+  auto grid = add(new fp_v2::DeviceGridWidget, "fpDeviceGrid");
+  grid->setMinimumSize(800, 800);
+  grid->constructTiles(genTestDescriptor());
+  grid->createNewPartition("p1");
+  window.show();
+  grid->zoomFit();
+  grid->setDrawRegionMode(true);
+  int drawn = 0;
+  QObject::connect(grid, &fp_v2::DeviceGridWidget::regionDrawn,
+                   [&drawn]() { ++drawn; });
+  const QRect start = grid->tileRect(0, 0);
+  record();
+
+  const QPoint c = grid->tileRect(12, 12).center();
+  drag(grid, c, c + QPoint(40, -30), Qt::MiddleButton);
+  QTest::keyClick(grid, Qt::Key_Left);
+  QTest::keyClick(grid, Qt::Key_Up, Qt::KeypadModifier);
+  const QRect panned = grid->tileRect(0, 0);
+  ASSERT_NE(panned, start);
+  EXPECT_EQ(drawn, 0);
+  const std::string recorded = lines();
+  EXPECT_EQ(recorded,
+            join({"gui_drag fpDeviceGrid {*}[gui_fp_tile_pos 12 12] "
+                  "{*}[gui_fp_tile_pos 12 12 -offset {40 -30}] -button middle",
+                  "gui_key fpDeviceGrid Left", "gui_key fpDeviceGrid Up"}));
+
+  grid->zoomFit();
+  ASSERT_EQ(grid->tileRect(0, 0), start);
+  Tcl_Interp *interp = Tcl_CreateInterp();
+  registerGuiTestCommands(interp);
+  for (const QString &line : QString::fromStdString(recorded).split('\n'))
+    EXPECT_EQ(Tcl_Eval(interp, line.toUtf8().constData()), TCL_OK)
+        << line.toStdString() << ": " << Tcl_GetStringResult(interp);
+  EXPECT_EQ(grid->tileRect(0, 0), panned);
+  EXPECT_EQ(drawn, 0);
+  Tcl_DeleteInterp(interp);
+}
+
 // Each tile's centre is rounded to a pixel, so a step measured over one tile
 // drifts across the grid. A click on a far tile still names that tile.
 TEST_F(GuiRecorderTest, AFarGridPointIsRecordedByItsNearestTile) {

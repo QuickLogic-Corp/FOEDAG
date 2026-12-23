@@ -567,8 +567,8 @@ TEST(GuiTestCommands, FloorplanCommandsRefuseBadArguments) {
        "gui_click tree: -expand and -collapse are for a single left click on an "
        "-item"},
       {"gui_wheel grid 1 2 x", "gui_wheel grid: x, y and steps must be integers"},
-      {"gui_drag grid 1 2 3 4 -button middle",
-       "gui_drag grid: -button must be left or right"},
+      {"gui_drag grid 1 2 3 4 -button side",
+       "gui_drag grid: -button must be left, middle or right"},
       {"gui_click tree -check", "gui_click tree: -check is for a single left "
                                 "click on an -item"},
   };
