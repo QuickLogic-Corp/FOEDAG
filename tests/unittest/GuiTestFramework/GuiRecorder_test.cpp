@@ -38,6 +38,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QShortcut>
 #include <QTableWidget>
 #include <QWheelEvent>
@@ -57,6 +58,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "GuiTestFramework/GuiMilestone.h"
 #include "GuiTestFramework/GuiTestCommands.h"
 #include "GuiTestFramework/GuiTestHub.h"
+#include "GuiTestFramework/GuiTestMode.h"
 #include "TextEditor/editor.h"
 #include "gtest/gtest.h"
 
@@ -858,6 +860,41 @@ TEST_F(GuiRecorderTest, ArrowClicksAndScrollingBeforeAClickAreRecorded) {
   EXPECT_EQ(lines(), join({"gui_click rtlTree -item top -expand",
                            "gui_scroll_to rtlTree " + shown->text(0),
                            "gui_select rtlTree " + shown->text(0)}));
+}
+
+// A scroll by a key is not replayed either, so the next clicked item is
+// scrolled to first.
+TEST_F(GuiRecorderTest, AKeyScrollBeforeAClickIsRecorded) {
+  auto tree = add(new QTreeWidget, "rtlTree");
+  tree->setHeaderHidden(true);
+  tree->setFixedHeight(120);
+  for (int i = 0; i < 40; ++i) new QTreeWidgetItem(tree, {QString("u_%1").arg(i)});
+  // Without a current item, End only makes the first item current.
+  tree->setCurrentItem(tree->topLevelItem(0));
+  window.show();
+  record();
+
+  QTest::keyClick(tree, Qt::Key_End);
+  ASSERT_GT(tree->verticalScrollBar()->value(), 0);
+  const QPoint middle = tree->viewport()->rect().center();
+  QTreeWidgetItem *shown = tree->itemAt(middle);
+  ASSERT_NE(shown, nullptr);
+  QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, middle);
+  EXPECT_EQ(lines(), join({"gui_scroll_to rtlTree " + shown->text(0),
+                           "gui_select rtlTree " + shown->text(0)}));
+}
+
+// A recording opens its windows at the replay's size, so the rows it sees are
+// the rows a replay sees.
+TEST_F(GuiRecorderTest, ARecordingHasTheReplayWindowSize) {
+  QWidget other;
+  other.resize(700, 500);
+  GuiTestMode::fixWindowSize(&other);
+  EXPECT_EQ(other.size(), QSize(700, 500));
+  record();
+  GuiTestMode::fixWindowSize(&other);
+  EXPECT_EQ(other.size(),
+            QSize(GuiTestMode::kWindowWidth, GuiTestMode::kWindowHeight));
 }
 
 // A click on the shown strip of a row whose middle is below the view scrolls

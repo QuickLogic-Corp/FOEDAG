@@ -721,6 +721,14 @@ void GuiRecorder::watch(QWidget *widget) {
                 line += QString(" -column %1").arg(index.column());
               offer(view, lines << line, false, {}, clickKey(view, text));
             });
+    // A key, such as End, that moves the current item out of view.
+    for (QScrollBar *scroll : {view->verticalScrollBar(), view->horizontalScrollBar()})
+      connect(scroll, &QScrollBar::valueChanged, this, [this, view]() {
+        if (!m_frames.isEmpty() && m_frames.last().input &&
+            m_frames.last().eventType == QEvent::KeyPress &&
+            m_frames.last().target == view)
+          onUserScroll(view);
+      });
   } else if (auto bar = qobject_cast<QTabBar *>(widget)) {
     connect(bar, &QTabBar::tabBarClicked, this, [this, bar](int index) {
       if (index < 0) return;
@@ -841,7 +849,7 @@ void GuiRecorder::onBranchPress(QObject *watched, const QMouseEvent *event) {
         false);
 }
 
-// The wheel, or a press on a scroll bar, scrolls an item view: its next
+// The wheel, a press on a scroll bar, or a key scrolls an item view: its next
 // recorded item is scrolled to first, as the replay does not scroll by itself.
 void GuiRecorder::onUserScroll(QObject *watched) {
   for (QObject *o = watched; o; o = o->parent())

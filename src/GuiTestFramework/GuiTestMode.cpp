@@ -20,6 +20,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 #include "GuiTestMode.h"
 
+#include "GuiRecorder.h"
+
 #include <QApplication>
 #include <QWidget>
 
@@ -68,7 +70,8 @@ bool isGenGoldensMode() {
 }
 
 void fixWindowSize(QWidget *window) {
-  if (!active || !window) return;
+  // A recording too, so the rows it sees are the rows a replay sees.
+  if (!(active || GuiRecorder::isActive()) || !window) return;
   // The main window maximizes itself, and the offscreen screen is small.
   window->setWindowState(Qt::WindowNoState);
   window->resize(kWindowWidth, kWindowHeight);

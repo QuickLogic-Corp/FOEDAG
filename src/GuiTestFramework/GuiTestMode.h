@@ -46,7 +46,8 @@ bool isDebugMode();
 // GUI_TEST_FRAMEWORK_GOLDEN=update.
 bool isGenGoldensMode();
 
-// A tool window, such as Floorplanning, opens at the main window's size too.
+// In replay and record mode. A tool window, such as Floorplanning, opens at
+// the main window's size too.
 void fixWindowSize(QWidget *window);
 
 }  // namespace FOEDAG::GuiTestMode
