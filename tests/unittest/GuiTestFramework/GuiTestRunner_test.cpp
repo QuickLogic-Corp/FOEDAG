@@ -538,6 +538,41 @@ TEST(GuiTestCommands, AHiddenTreeItemCannotBeClicked) {
   Tcl_DeleteInterp(interp);
 }
 
+// Two instances can share a name. One hidden by a filter, or inside a
+// collapsed parent, must not shadow the one the user sees.
+TEST(GuiTestCommands, AShownItemWinsOverAHiddenDuplicate) {
+  QTreeWidget tree;
+  tree.setObjectName("rtlTree");
+  auto a = new QTreeWidgetItem(&tree, {"a"});
+  new QTreeWidgetItem(a, {"u_0"});
+  auto b = new QTreeWidgetItem(&tree, {"b"});
+  auto shown = new QTreeWidgetItem(b, {"u_0"});
+  a->setExpanded(true);
+  b->setExpanded(true);
+  tree.setRowHidden(0, tree.model()->index(0, 0), true);
+  tree.show();
+
+  Tcl_Interp *interp = Tcl_CreateInterp();
+  registerGuiTestCommands(interp);
+  for (const char *command :
+       {"gui_click rtlTree -item u_0", "gui_select rtlTree u_0",
+        "gui_scroll_to rtlTree u_0"}) {
+    tree.setCurrentItem(nullptr);
+    EXPECT_EQ(Tcl_Eval(interp, command), TCL_OK)
+        << command << ": " << Tcl_GetStringResult(interp);
+    if (std::string(command).rfind("gui_scroll_to", 0) != 0)
+      EXPECT_EQ(tree.currentItem(), shown) << command;
+  }
+
+  tree.setRowHidden(0, tree.model()->index(0, 0), false);
+  a->setExpanded(false);
+  tree.setCurrentItem(nullptr);
+  EXPECT_EQ(Tcl_Eval(interp, "gui_click rtlTree -item u_0"), TCL_OK)
+      << Tcl_GetStringResult(interp);
+  EXPECT_EQ(tree.currentItem(), shown) << "the one in the collapsed parent";
+  Tcl_DeleteInterp(interp);
+}
+
 // A check click the item turns down must fail, not pass silently.
 TEST(GuiTestCommands, ACheckClickFailsWhenTheStateDoesNotChange) {
   QTreeWidget tree;

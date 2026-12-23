@@ -425,9 +425,10 @@ QAbstractItemView *itemViewOf(QWidget *w) {
 
 // Every cell of `model` under `parent`, row by row. In a tree, children follow
 // their row; other views are flat, whatever their model says about children.
-// With `shownIn`, the rows that tree hides are left out.
+// With `shownIn`, the rows that tree hides are left out. `found` gets every
+// cell whose text is `wanted`.
 void collectCells(const QAbstractItemModel *model, const QModelIndex &parent,
-                  bool tree, QStringList *cells, QModelIndex *found = nullptr,
+                  bool tree, QStringList *cells, QModelIndexList *found = nullptr,
                   const QString &wanted = {}, int role = Qt::DisplayRole,
                   const QTreeView *shownIn = nullptr) {
   for (int r = 0; r < model->rowCount(parent); ++r) {
@@ -435,7 +436,7 @@ void collectCells(const QAbstractItemModel *model, const QModelIndex &parent,
     for (int c = 0; c < model->columnCount(parent); ++c) {
       const QModelIndex index = model->index(r, c, parent);
       const QString text = index.data().toString();
-      if (found && !found->isValid() && text == wanted) *found = index;
+      if (found && text == wanted) found->append(index);
       cells->append(role == Qt::DisplayRole ? text : index.data(role).toString());
     }
     const QModelIndex first = model->index(r, 0, parent);
@@ -661,6 +662,28 @@ static QString itemNotShown(QAbstractItemView *view, const QModelIndex &index,
   return {};
 }
 
+// Of the items that match, the one a user can best reach: on screen, then
+// scrolled out of view, then hidden or inside a collapsed parent. Among equals,
+// the first. So a hidden duplicate does not shadow the item the user sees.
+static QModelIndex bestShown(QAbstractItemView *view,
+                             const QModelIndexList &hits) {
+  QModelIndex best;
+  int bestRank = 3;
+  for (const QModelIndex &index : hits) {
+    const QRect rect = view->visualRect(index);
+    int rank = 0;
+    if (!inCollapsed(view, index, {}, {}).isEmpty() || rect.isEmpty())
+      rank = 2;
+    else if (!view->viewport()->rect().contains(rect.center()))
+      rank = 1;
+    if (rank < bestRank) {
+      best = index;
+      bestRank = rank;
+    }
+  }
+  return best;
+}
+
 namespace {
 
 int guiClick(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
@@ -731,9 +754,10 @@ int guiClick(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
       return fail(interp, QString("gui_click %1: %2 has no items")
                               .arg(name, w->metaObject()->className()));
     QStringList cells;
-    QModelIndex index;
+    QModelIndexList hits;
     collectCells(view->model(), view->rootIndex(),
-                 qobject_cast<QTreeView *>(view), &cells, &index, item);
+                 qobject_cast<QTreeView *>(view), &cells, &hits, item);
+    const QModelIndex index = bestShown(view, hits);
     if (!index.isValid())
       return fail(interp, QString("gui_click %1: no item '%2' (items: %3)")
                               .arg(name, item, cells.mid(0, 10).join(", ")));
@@ -961,7 +985,7 @@ int guiSelect(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
     QAbstractItemModel *model = view->model();
     const QModelIndexList hits =
         model->match(model->index(0, column, view->rootIndex()),
-                     Qt::DisplayRole, item, 1,
+                     Qt::DisplayRole, item, -1,
                      Qt::MatchExactly | Qt::MatchRecursive | Qt::MatchWrap);
     if (hits.isEmpty()) {
       QStringList items;
@@ -969,7 +993,7 @@ int guiSelect(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
         items << model->index(r, column, view->rootIndex()).data().toString();
       return notFound(items);
     }
-    const QModelIndex index = hits.first();
+    const QModelIndex index = bestShown(view, hits);
     if (const QString why = itemNotShown(view, index, "gui_select", name);
         !why.isEmpty())
       return fail(interp, why);
@@ -1138,9 +1162,10 @@ int guiScrollTo(void *, Tcl_Interp *interp, int argc, const char *argv[]) {
     return fail(interp, QString("gui_scroll_to %1: %2 has no items")
                             .arg(name, w->metaObject()->className()));
   QStringList cells;
-  QModelIndex index;
+  QModelIndexList hits;
   collectCells(view->model(), view->rootIndex(),
-               qobject_cast<QTreeView *>(view), &cells, &index, item);
+               qobject_cast<QTreeView *>(view), &cells, &hits, item);
+  const QModelIndex index = bestShown(view, hits);
   if (!index.isValid())
     return fail(interp, QString("gui_scroll_to %1: no item '%2' (items: %3)")
                             .arg(name, item, cells.mid(0, 10).join(", ")));
