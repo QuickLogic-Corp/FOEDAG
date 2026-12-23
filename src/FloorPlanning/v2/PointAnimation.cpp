@@ -12,7 +12,10 @@ PointAnimation::PointAnimation(QObject* parent): QObject(parent)
 void PointAnimation::start(const QPointF& currentPoint, const QPointF& targetPoint, int durationMs)
 {
     if (qApp && qApp->property("disableAnimations").toBool()) {
-        setPoint(targetPoint);
+        // Not setPoint: a pan since the last move leaves m_point stale, so the
+        // same target must still move the view.
+        m_point = targetPoint;
+        emit pointChanged(m_point);
         return;
     }
     if (!m_anim) {

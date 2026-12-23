@@ -3580,3 +3580,16 @@ TEST(OwnerTable, WrongTypedEntriesAreSkippedNotAnException)
     EXPECT_EQ(table.atomNames.at("core"), (std::vector<std::string>{"y", "z"}));
     EXPECT_EQ(table.atomTypes.at("z"), "") << "a type that is not a string is unknown";
 }
+
+TEST(PointAnimation, WithoutAnimationsTheSameTargetMovesTheViewAgain)
+{
+    const QVariant before = qApp->property("disableAnimations");
+    qApp->setProperty("disableAnimations", true);
+    fp_v2::PointAnimation animation(nullptr);
+    QSignalSpy moved(&animation, &fp_v2::PointAnimation::pointChanged);
+    animation.start(QPointF(0, 0), QPointF(5, 5));
+    animation.start(QPointF(9, 9), QPointF(5, 5));
+    qApp->setProperty("disableAnimations", before);
+    ASSERT_EQ(moved.count(), 2);
+    EXPECT_EQ(moved.at(1).at(0).toPointF(), QPointF(5, 5));
+}
