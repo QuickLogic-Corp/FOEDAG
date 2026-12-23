@@ -598,6 +598,12 @@ std::pair<std::string, std::string> IPDialogBox::generateNewJson(
         // Find path to litex enabled python interpreter
         std::filesystem::path pythonPath = IPCatalog::getPythonPath(compiler->GetIPGenerator()->EnvsPath());
         if (pythonPath.empty()) {
+#ifdef __APPLE__
+          compiler->ErrorMessage("IP Generate, " +
+                                 IPCatalog::noPythonMessage());
+          ok = false;
+          return {};
+#else
           std::filesystem::path python3Path =
               FileUtils::LocateExecFile("python3");
           if (python3Path.empty()) {
@@ -615,6 +621,7 @@ std::pair<std::string, std::string> IPDialogBox::generateNewJson(
                 "'. Some IP Catalog features might not work with this "
                 "interpreter.\n");
           }
+#endif
         }
 
         StringVector args{executable.string(), "--json",

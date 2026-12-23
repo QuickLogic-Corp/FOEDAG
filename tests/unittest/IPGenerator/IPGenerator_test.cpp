@@ -205,9 +205,10 @@ TEST(IPGenerate, PreviewIsKeptApartFromInstances) {
 }
 
 #ifdef __APPLE__
+namespace fs = std::filesystem;
+
 // A Python other than the bundled 3.8 cannot start with its PYTHONHOME.
 TEST(IPGenerate, SystemPythonDoesNotGetBundledPythonHome) {
-  namespace fs = std::filesystem;
   const fs::path install = fs::temp_directory_path() / "ipgen_python_env_test";
   fs::remove_all(install);
   const fs::path sitePackages =
@@ -233,6 +234,104 @@ TEST(IPGenerate, SystemPythonDoesNotGetBundledPythonHome) {
                 .rfind(fs::weakly_canonical(sitePackages).string(), 0),
             0);
   fs::remove_all(install);
+}
+
+// An install whose bundled Python does not run, a python3 on PATH and one in
+// the developer tools. Each python3 is a script that logs DEVELOPER_DIR and
+// fails on the migen probe unless `runsMigen`.
+class SystemPython : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    m_oldPath = qgetenv("PATH");
+    m_oldDeveloperDir = qgetenv("DEVELOPER_DIR");
+    // A new directory per test: the result is cached per install.
+    m_root = fs::temp_directory_path() /
+             (std::string{"ipgen_"} +
+              ::testing::UnitTest::GetInstance()->current_test_info()->name());
+    fs::remove_all(m_root);
+    fs::create_directories(m_root / "envs" / "litex" / "lib" / "python3.8" /
+                           "site-packages");
+    qputenv("PATH", (m_root / "path").c_str());
+    qputenv("DEVELOPER_DIR", (m_root / "tools").c_str());
+  }
+  void TearDown() override {
+    qputenv("PATH", m_oldPath);
+    if (m_oldDeveloperDir.isNull())
+      qunsetenv("DEVELOPER_DIR");
+    else
+      qputenv("DEVELOPER_DIR", m_oldDeveloperDir);
+    fs::remove_all(m_root);
+  }
+  fs::path AddPython(const fs::path& dir, bool runsMigen,
+                     const std::string& name = "python3") {
+    const fs::path python = m_root / dir / name;
+    fs::create_directories(python.parent_path());
+    std::ofstream(python) << "#!/bin/sh\necho \"$DEVELOPER_DIR\" >> '"
+                          << Log().string() << "'\ncase \"$2\" in *migen*) exit "
+                          << (runsMigen ? 0 : 1) << ";; esac\n";
+    fs::permissions(python, fs::perms::owner_all);
+    return python;
+  }
+  fs::path Log() const { return m_root / "calls"; }
+  std::vector<std::string> Calls() const {
+    std::ifstream in(Log());
+    std::vector<std::string> calls;
+    for (std::string line; std::getline(in, line);) calls.push_back(line);
+    return calls;
+  }
+  fs::path Find() const { return IPCatalog::getPythonPath(m_root / "envs"); }
+
+  fs::path m_root;
+  QByteArray m_oldPath;
+  QByteArray m_oldDeveloperDir;
+};
+
+TEST_F(SystemPython, BundledIsPreferred) {
+  const auto python = AddPython("envs/litex/bin", true, "python3.8");
+  AddPython("path", true);
+  EXPECT_EQ(Find(), python);
+}
+
+TEST_F(SystemPython, FirstOnPathIsUsedWhenItRunsTheGenerators) {
+  AddPython("envs/litex/bin", false, "python3.8");
+  const auto python = AddPython("path", true);
+  AddPython("tools/usr/bin", true);
+  EXPECT_EQ(Find(), python);
+}
+
+TEST_F(SystemPython, OneThatCannotRunTheGeneratorsIsSkipped) {
+  AddPython("path", false);
+  const auto python = AddPython("tools/usr/bin", true);
+  EXPECT_EQ(Find(), python);
+}
+
+TEST_F(SystemPython, NoneUsableIsFoundOnlyOnce) {
+  AddPython("path", false);
+  AddPython("tools/usr/bin", false);
+  EXPECT_TRUE(Find().empty());
+  EXPECT_TRUE(Find().empty());
+  EXPECT_EQ(Calls().size(), 2);
+}
+
+// /usr/bin/python3 opens an install dialog when the developer tools are
+// missing, unless DEVELOPER_DIR names a directory that does not exist.
+TEST_F(SystemPython, WrapperCannotOpenTheInstallDialog) {
+  AddPython("path", true);
+  Find();
+  EXPECT_EQ(Calls(), std::vector<std::string>{"/nonexistent"});
+}
+
+TEST_F(SystemPython, StubOnPathIsReplacedByTheRealOne) {
+  fs::create_directories(m_root / "path");
+  fs::create_symlink("/usr/bin/python3", m_root / "path" / "python3");
+  const auto python = AddPython("tools/usr/bin", true);
+  EXPECT_EQ(Find(), python);
+}
+
+TEST_F(SystemPython, MigenIsNotNeededWithoutTheBundledPackages) {
+  fs::remove_all(m_root / "envs");
+  const auto python = AddPython("path", false);
+  EXPECT_EQ(Find(), python);
 }
 #endif  // __APPLE__
 

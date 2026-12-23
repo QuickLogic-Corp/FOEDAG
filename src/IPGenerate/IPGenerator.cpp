@@ -455,17 +455,13 @@ IPGenerator::IPGenerator(const std::filesystem::path& installDir, IPCatalog* cat
 #ifdef __APPLE__
 void IPGenerator::setupPythonFallback()
 {
-  if (!IPCatalog::getPythonPath(EnvsPath()).empty()) return;
+  const auto python = IPCatalog::getPythonPath(EnvsPath());
+  if (python.parent_path() == EnvsPath() / "litex" / "bin") return;
 
-  // PYTHONHOME is only valid for the bundled Python 3.8. The system python3
-  // keeps its own, and takes just the litex packages from the bundle.
+  // PYTHONHOME is only valid for the bundled Python 3.8.
   m_environment.erase("PYTHONHOME");
-  const auto packages = EnvsPath() / "litex" / "lib" / "python3.8" / "site-packages";
-  if (std::filesystem::is_directory(packages)) {
-    const std::string pythonPath = qgetenv("PYTHONPATH").toStdString();
-    m_environment["PYTHONPATH"] =
-        packages.string() + (pythonPath.empty() ? "" : ":" + pythonPath);
-  }
+  const std::string pythonPath = IPCatalog::litexPythonPath(EnvsPath());
+  if (!pythonPath.empty()) m_environment["PYTHONPATH"] = pythonPath;
 }
 #endif
 
@@ -834,6 +830,14 @@ bool IPGenerator::RegisterCommands(TclInterpreter* interp, bool batchMode) {
           ip_name, mod_name, parameters, generator->TargetDeviceKey(),
           &whyNot);
       if (copyVersionDir.empty()) {
+#ifdef __APPLE__
+        if (IPCatalog::getPythonPath(generator->EnvsPath()).empty()) {
+          compiler->ErrorMessage("IP " + ip_name + " could not be loaded: " +
+                                 IPCatalog::noPythonMessage());
+          ok = false;
+          return TCL_ERROR;
+        }
+#endif
         compiler->ErrorMessage(
             "Unknown IP: " + ip_name +
             (whyNot.empty() ? std::string() : ". " + whyNot));
@@ -1492,6 +1496,12 @@ bool IPGenerator::Generate() {
         // Find path to litex enabled python interpreter
         std::filesystem::path pythonPath = IPCatalog::getPythonPath(m_compiler->GetIPGenerator()->EnvsPath());
         if (pythonPath.empty()) {
+#ifdef __APPLE__
+          m_compiler->ErrorMessage("IP Generate, " +
+                                   IPCatalog::noPythonMessage());
+          dropCache();
+          return false;
+#else
           std::filesystem::path python3Path =
               FileUtils::LocateExecFile("python3");
           if (python3Path.empty()) {
@@ -1509,6 +1519,7 @@ bool IPGenerator::Generate() {
                 "'. Some IP Catalog features might not work with this "
                 "interpreter.\n");
           }
+#endif
         }
 
         StringVector args{executable.string(), "--build", "--json",

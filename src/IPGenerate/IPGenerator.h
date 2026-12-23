@@ -153,7 +153,7 @@ class IPGenerator {
   void setIpOutputLocation(const std::string& moduleName, const std::string& version, const std::filesystem::path& ipOutputLocation);
   void shareContext();
 #ifdef __APPLE__
-  // Fits environment() to the system python3 when no bundled Python can run.
+  // Fits environment() to a system Python when the bundled one cannot run.
   void setupPythonFallback();
 #endif
   const std::map<std::string, std::string>& environment() const { return m_environment; }

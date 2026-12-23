@@ -453,6 +453,14 @@ class IPCatalog {
   bool isRetired(const IPDefinition* def) const;
   void WriteCatalog(std::ostream& out);
   static std::filesystem::path getPythonPath(const std::filesystem::path& envsPath);
+#ifdef __APPLE__
+  // On macOS getPythonPath() also covers the system Pythons: it is empty only
+  // when none can run the generators, and this is the error text for that.
+  static const std::string& noPythonMessage();
+  // PYTHONPATH that gives a system Python the bundled litex packages, empty
+  // when the install has none.
+  static std::string litexPythonPath(const std::filesystem::path& envsPath);
+#endif
 
  protected:
   std::vector<IPDefinition*> m_definitions;
