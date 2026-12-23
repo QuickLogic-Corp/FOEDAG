@@ -457,9 +457,10 @@ class IPCatalog {
   // On macOS getPythonPath() also covers the system Pythons: it is empty only
   // when none can run the generators, and this is the error text for that.
   static const std::string& noPythonMessage();
-  // PYTHONPATH that gives a system Python the bundled litex packages, empty
-  // when the install has none.
-  static std::string litexPythonPath(const std::filesystem::path& envsPath);
+  // What a system Python needs to run the generators: no PYTHONHOME, and the
+  // bundled litex packages when the install has them.
+  static std::map<std::string, std::string> systemPythonEnvironment(
+      const std::filesystem::path& envsPath);
 #endif
 
  protected:

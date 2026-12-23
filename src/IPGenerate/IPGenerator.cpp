@@ -452,24 +452,22 @@ IPGenerator::IPGenerator(const std::filesystem::path& installDir, IPCatalog* cat
   }
 }
 
-#ifdef __APPLE__
-void IPGenerator::setupPythonFallback()
+std::map<std::string, std::string> IPGenerator::environment() const
 {
+  auto environment = m_environment;
+#ifdef __APPLE__
   const auto python = IPCatalog::getPythonPath(EnvsPath());
-  if (python.parent_path() == EnvsPath() / "litex" / "bin") return;
-
-  // PYTHONHOME is only valid for the bundled Python 3.8.
-  m_environment.erase("PYTHONHOME");
-  const std::string pythonPath = IPCatalog::litexPythonPath(EnvsPath());
-  if (!pythonPath.empty()) m_environment["PYTHONPATH"] = pythonPath;
-}
+  if (python.parent_path() != EnvsPath() / "litex" / "bin") {
+    for (const auto& [name, value] :
+         IPCatalog::systemPythonEnvironment(EnvsPath()))
+      environment[name] = value;
+  }
 #endif
+  return environment;
+}
 
 void IPGenerator::shareContext()
 {
-#ifdef __APPLE__
-  setupPythonFallback();
-#endif
   std::filesystem::path ipBuildPath = GetProjectIPsPath() / "quicklogic" / "ip";
   m_environment["QL_IPS_BUILD_PATH"] = ipBuildPath.string();
   dumpDeviceInfo(ipBuildPath);

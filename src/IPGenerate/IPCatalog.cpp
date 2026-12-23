@@ -34,6 +34,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <sstream>
 #include <thread>
 
@@ -357,14 +358,18 @@ const std::string kGeneratorProbe =
     "class M(Module):\n"
     "    def __init__(self):\n"
     "        self.clock_domains.cd_sys = ClockDomain()\n"
-    "M()\n";
+    "M()\n"
+    "print('ok')\n";
 
+// `script` has to print "ok" and nothing else: the generators print JSON, which
+// a Python that adds lines of its own would break.
 bool runs(const std::filesystem::path& python, const std::string& script,
           const std::map<std::string, std::string>& environment) {
-  std::ostringstream sink;
-  return FileUtils::ExecuteSystemCommand(python.string(), {"-c", script}, &sink,
+  std::ostringstream out;
+  return FileUtils::ExecuteSystemCommand(python.string(), {"-c", script}, &out,
                                          environment, 30000)
-             .code == 0;
+                 .code == 0 &&
+         out.str() == "ok\n";
 }
 
 // The python3 behind /usr/bin/python3. That one is a stub, which opens an
@@ -393,9 +398,7 @@ std::filesystem::path findPython(const std::filesystem::path& envsPath) {
       return bundled;
   }
 
-  std::map<std::string, std::string> environment;
-  const std::string packages = IPCatalog::litexPythonPath(envsPath);
-  if (!packages.empty()) environment["PYTHONPATH"] = packages;
+  auto environment = IPCatalog::systemPythonEnvironment(envsPath);
 
   std::vector<std::filesystem::path> candidates;
   const auto onPath = FileUtils::LocateExecFile("python3");
@@ -411,7 +414,8 @@ std::filesystem::path findPython(const std::filesystem::path& envsPath) {
     environment["DEVELOPER_DIR"] = "/nonexistent";
 
   // Without the bundled packages there is nothing to test migen with.
-  const std::string script = packages.empty() ? "pass" : kGeneratorProbe;
+  const std::string script =
+      environment.count("PYTHONPATH") ? kGeneratorProbe : "print('ok')";
   for (const auto& python : candidates) {
     if (FileUtils::FileExists(python) && runs(python, script, environment))
       return python;
@@ -420,12 +424,18 @@ std::filesystem::path findPython(const std::filesystem::path& envsPath) {
 }
 }  // namespace
 
-std::string IPCatalog::litexPythonPath(const std::filesystem::path& envsPath) {
+std::map<std::string, std::string> IPCatalog::systemPythonEnvironment(
+    const std::filesystem::path& envsPath) {
+  // Empty counts as unset, and hides a PYTHONHOME meant for another Python.
+  std::map<std::string, std::string> environment{{"PYTHONHOME", ""}};
   const auto packages =
       envsPath / "litex" / "lib" / "python3.8" / "site-packages";
-  if (!FileUtils::FileIsDirectory(packages)) return {};
-  const std::string inherited = qgetenv("PYTHONPATH").toStdString();
-  return packages.string() + (inherited.empty() ? "" : ":" + inherited);
+  if (FileUtils::FileIsDirectory(packages)) {
+    const std::string inherited = qgetenv("PYTHONPATH").toStdString();
+    environment["PYTHONPATH"] =
+        packages.string() + (inherited.empty() ? "" : ":" + inherited);
+  }
+  return environment;
 }
 
 const std::string& IPCatalog::noPythonMessage() {
@@ -437,6 +447,9 @@ const std::string& IPCatalog::noPythonMessage() {
 }
 
 std::filesystem::path IPCatalog::getPythonPath(const std::filesystem::path& envsPath) {
+  // A catalog loads on a worker thread while the GUI thread may ask as well.
+  static std::mutex s_mutex;
+  const std::lock_guard<std::mutex> lock(s_mutex);
   static std::map<std::string, std::filesystem::path> s_pythonPaths;
   const auto [it, isNew] = s_pythonPaths.try_emplace(envsPath.string());
   if (isNew) it->second = findPython(envsPath);
