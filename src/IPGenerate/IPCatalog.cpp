@@ -33,6 +33,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <mutex>
 #include <sstream>
 #include <thread>
 
@@ -342,6 +344,118 @@ VLNV FOEDAG::getIpInfoFromPath(std::filesystem::path path) {
   return VLNV{vendor, library, name, version};
 }
 
+#ifdef __APPLE__
+namespace {
+// Importing the bundled migen is not enough to know that it works: it names a
+// clock domain by reading the caller's bytecode, which it cannot do for Python
+// 3.14 and later. "-c" puts the current directory on sys.path, which running a
+// generator does not, so a random.py there must not count.
+const std::string kGeneratorProbe =
+    "import sys\n"
+    "sys.path = [p for p in sys.path if p]\n"
+    "import litex\n"
+    "from migen import *\n"
+    "class M(Module):\n"
+    "    def __init__(self):\n"
+    "        self.clock_domains.cd_sys = ClockDomain()\n"
+    "M()\n"
+    "print('ok')\n";
+
+// `script` has to print "ok" and nothing else: the generators print JSON, which
+// a Python that adds lines of its own would break.
+bool runs(const std::filesystem::path& python, const std::string& script,
+          const std::map<std::string, std::string>& environment) {
+  std::ostringstream out;
+  return FileUtils::ExecuteSystemCommand(python.string(), {"-c", script}, &out,
+                                         environment, 30000)
+                 .code == 0 &&
+         out.str() == "ok\n";
+}
+
+// The python3 behind /usr/bin/python3. That one is a stub, which opens an
+// install dialog when the developer tools are missing, so it is never run.
+std::filesystem::path developerToolsPython() {
+  std::ostringstream out;
+  // The overload without an environment writes the command line to `out` too.
+  const std::map<std::string, std::string> environment;
+  if (FileUtils::ExecuteSystemCommand("/usr/bin/xcode-select", {"-p"}, &out,
+                                      environment, 10000)
+          .code != 0)
+    return {};
+  const std::filesystem::path root =
+      QString::fromStdString(out.str()).trimmed().toStdString();
+  return root / "usr" / "bin" / "python3";
+}
+
+std::filesystem::path findPython(const std::filesystem::path& envsPath) {
+  // The bundled Python 3.8 is x86-64 and does not run without Rosetta 2.
+  // "python" is a Linux binary in the prebuilt litex environment.
+  for (const char* name : {"python", "python3.8"}) {
+    const auto bundled = envsPath / "litex" / "bin" / name;
+    if (FileUtils::FileExists(bundled) &&
+        runs(bundled, kGeneratorProbe,
+             {{"PYTHONHOME", (envsPath / "python3.8").string()}}))
+      return bundled;
+  }
+
+  auto environment = IPCatalog::systemPythonEnvironment(envsPath);
+
+  std::vector<std::filesystem::path> candidates;
+  const auto onPath = FileUtils::LocateExecFile("python3");
+  std::error_code ec;
+  if (!std::filesystem::equivalent(onPath, "/usr/bin/python3", ec))
+    candidates.push_back(onPath);
+  const auto toolsPython = developerToolsPython();
+  if (FileUtils::FileExists(toolsPython))
+    candidates.push_back(toolsPython);
+  else
+    // A wrapper on PATH may still start the stub, which then reports this
+    // missing directory instead of opening the dialog.
+    environment["DEVELOPER_DIR"] = "/nonexistent";
+
+  // Without the bundled packages there is nothing to test migen with.
+  const std::string script =
+      environment.count("PYTHONPATH") ? kGeneratorProbe : "print('ok')";
+  for (const auto& python : candidates) {
+    if (FileUtils::FileExists(python) && runs(python, script, environment))
+      return python;
+  }
+  return {};
+}
+}  // namespace
+
+std::map<std::string, std::string> IPCatalog::systemPythonEnvironment(
+    const std::filesystem::path& envsPath) {
+  // Empty counts as unset, and hides a PYTHONHOME meant for another Python.
+  std::map<std::string, std::string> environment{{"PYTHONHOME", ""}};
+  const auto packages =
+      envsPath / "litex" / "lib" / "python3.8" / "site-packages";
+  if (FileUtils::FileIsDirectory(packages)) {
+    const std::string inherited = qgetenv("PYTHONPATH").toStdString();
+    environment["PYTHONPATH"] =
+        packages.string() + (inherited.empty() ? "" : ":" + inherited);
+  }
+  return environment;
+}
+
+const std::string& IPCatalog::noPythonMessage() {
+  static const std::string message =
+      "no Python on this Mac can run the IP generators. The Python that comes "
+      "with Aurora needs Rosetta 2. Install it with 'softwareupdate "
+      "--install-rosetta --agree-to-license', then restart Aurora.\n";
+  return message;
+}
+
+std::filesystem::path IPCatalog::getPythonPath(const std::filesystem::path& envsPath) {
+  // A catalog loads on a worker thread while the GUI thread may ask as well.
+  static std::mutex s_mutex;
+  const std::lock_guard<std::mutex> lock(s_mutex);
+  static std::map<std::string, std::filesystem::path> s_pythonPaths;
+  const auto [it, isNew] = s_pythonPaths.try_emplace(envsPath.string());
+  if (isNew) it->second = findPython(envsPath);
+  return it->second;
+}
+#else
 // This will return a path to the litex enabled python interpreter used by the
 // ip catalog. This will cache the return value the first time it's not empty
 std::filesystem::path IPCatalog::getPythonPath(const std::filesystem::path& envsPath) {
@@ -362,20 +476,6 @@ std::filesystem::path IPCatalog::getPythonPath(const std::filesystem::path& envs
       bool isUsable = !ec &&
           (perms & std::filesystem::perms::owner_exec) !=
               std::filesystem::perms::none;
-#ifdef __APPLE__
-      // Reject Linux ELF binaries that cannot run on macOS.
-      // The bundled envs/litex/ Python is built for Linux x86-64; on macOS
-      // QProcess would fail with "execve: Exec format error".
-      if (isUsable) {
-        std::ifstream f(candidate, std::ios::binary);
-        char magic[4]{};
-        f.read(magic, 4);
-        if (magic[0] == 0x7f && magic[1] == 'E' &&
-            magic[2] == 'L' && magic[3] == 'F') {
-          isUsable = false;
-        }
-      }
-#endif
       if (isUsable) {
         s_pythonPath = candidate;
       }
@@ -383,6 +483,7 @@ std::filesystem::path IPCatalog::getPythonPath(const std::filesystem::path& envs
   }
   return s_pythonPath;
 }
+#endif  // __APPLE__
 
 IPDetails FOEDAG::readIpDetails(const std::filesystem::path& path) {
   IPDetails details;

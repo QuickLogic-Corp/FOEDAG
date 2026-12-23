@@ -152,7 +152,8 @@ class IPGenerator {
 
   void setIpOutputLocation(const std::string& moduleName, const std::string& version, const std::filesystem::path& ipOutputLocation);
   void shareContext();
-  const std::map<std::string, std::string>& environment() const { return m_environment; }
+  // The environment to run a generator with.
+  std::map<std::string, std::string> environment() const;
   
   std::filesystem::path EnvsPath() const;
   std::filesystem::path IPCatalogPath() const;

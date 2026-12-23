@@ -21,11 +21,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include "IPGenerate/IPGenerator.h"
 
+#include <QTemporaryDir>
 #include <algorithm>
+#include <chrono>
+#include <map>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <filesystem>
+#include <fstream>
 
 #include "Compiler/Compiler.h"
 #include "IPGenerate/IPCatalogBuilder.h"
@@ -226,6 +231,163 @@ TEST(IPGenerate, PreviewIsKeptApartFromInstances) {
   EXPECT_EQ(ipGen->IPInstances().front(), fifo_a);
   EXPECT_EQ(ipGen->PreviewInstance(), opened);
 }
+
+#ifdef __APPLE__
+namespace fs = std::filesystem;
+
+// An install in a temporary directory, with fake Pythons that log each call
+// and answer the migen probe like a working one unless told otherwise.
+class SystemPython : public ::testing::Test {
+ protected:
+  enum Kind { Works, FailsMigen, PrintsNoise, IsSlow };
+
+  void SetUp() override {
+    for (const char* name :
+         {"PATH", "DEVELOPER_DIR", "PYTHONHOME", "PYTHONPATH"})
+      m_oldEnv[name] = qgetenv(name);
+    ASSERT_TRUE(m_dir.isValid());
+    m_root = fs::canonical(m_dir.path().toStdString());
+    fs::create_directories(Packages());
+    fs::create_directories(m_root / "envs" / "python3.8");
+    qputenv("PATH", (m_root / "path").c_str());
+    qputenv("DEVELOPER_DIR", (m_root / "tools").c_str());
+    qunsetenv("PYTHONHOME");
+    qunsetenv("PYTHONPATH");
+  }
+  void TearDown() override {
+    for (const auto& [name, value] : m_oldEnv) {
+      if (value.isNull())
+        qunsetenv(name);
+      else
+        qputenv(name, value);
+    }
+  }
+  fs::path AddPython(const fs::path& path, Kind kind) {
+    const fs::path python = m_root / path;
+    fs::create_directories(python.parent_path());
+    std::ofstream out(python);
+    out << "#!/bin/sh\necho \"$DEVELOPER_DIR|$PYTHONHOME|$PYTHONPATH\" >> '"
+        << (m_root / "calls").string() << "'\n";
+    if (kind == PrintsNoise) out << "echo warning >&2\n";
+    if (kind == IsSlow) out << "/bin/sleep 1\n";
+    if (kind == FailsMigen) out << "case \"$2\" in *migen*) exit 1;; esac\n";
+    out << "echo ok\n";
+    out.close();
+    fs::permissions(python, fs::perms::owner_all);
+    return python;
+  }
+  // What each call saw: DEVELOPER_DIR|PYTHONHOME|PYTHONPATH.
+  std::vector<std::string> Calls() const {
+    std::ifstream in(m_root / "calls");
+    std::vector<std::string> calls;
+    for (std::string line; std::getline(in, line);) calls.push_back(line);
+    return calls;
+  }
+  fs::path Packages() const {
+    return m_root / "envs" / "litex" / "lib" / "python3.8" / "site-packages";
+  }
+  std::string Tools() const { return (m_root / "tools").string(); }
+  fs::path Find() const { return IPCatalog::getPythonPath(m_root / "envs"); }
+  // What the generators are run with.
+  std::map<std::string, std::string> Environment() const {
+    Compiler compiler;
+    IPCatalog catalog;
+    return IPGenerator(m_root, &catalog, &compiler).environment();
+  }
+
+  QTemporaryDir m_dir;
+  fs::path m_root;
+  std::map<const char*, QByteArray> m_oldEnv;
+};
+
+const char* const kBundled = "envs/litex/bin/python3.8";
+const char* const kOnPath = "path/python3";
+const char* const kTools = "tools/usr/bin/python3";
+
+TEST_F(SystemPython, BundledIsPreferredAndKeepsItsHome) {
+  const auto python = AddPython(kBundled, Works);
+  AddPython(kOnPath, Works);
+  EXPECT_EQ(Find(), python);
+  const std::string home = (m_root / "envs" / "python3.8").string();
+  EXPECT_EQ(Calls(), std::vector<std::string>{Tools() + "|" + home + "|"});
+  const auto env = Environment();
+  EXPECT_EQ(env.at("PYTHONHOME"), home);
+  EXPECT_EQ(env.count("PYTHONPATH"), 0);
+}
+
+// Another Python cannot start with the home of the bundled 3.8, nor with one
+// the user set for a different Python.
+TEST_F(SystemPython, SystemOneGetsNoHomeAndTheBundledPackages) {
+  qputenv("PYTHONHOME", "/elsewhere");
+  qputenv("PYTHONPATH", "/mine");
+  AddPython(kBundled, FailsMigen);
+  const auto python = AddPython(kOnPath, Works);
+  AddPython(kTools, Works);
+  EXPECT_EQ(Find(), python);
+  const std::string packages = Packages().string() + ":/mine";
+  EXPECT_EQ(Calls().back(), Tools() + "||" + packages);
+  const auto env = Environment();
+  EXPECT_EQ(env.at("PYTHONHOME"), "");
+  EXPECT_EQ(env.at("PYTHONPATH"), packages);
+}
+
+TEST_F(SystemPython, OneThatCannotRunTheGeneratorsIsSkipped) {
+  AddPython(kOnPath, FailsMigen);
+  const auto python = AddPython(kTools, Works);
+  EXPECT_EQ(Find(), python);
+}
+
+// The generators print JSON, which any other output would break.
+TEST_F(SystemPython, OneThatPrintsMoreIsSkipped) {
+  AddPython(kOnPath, PrintsNoise);
+  const auto python = AddPython(kTools, Works);
+  EXPECT_EQ(Find(), python);
+}
+
+TEST_F(SystemPython, NoneUsableIsFoundOnlyOnce) {
+  AddPython(kOnPath, FailsMigen);
+  AddPython(kTools, FailsMigen);
+  EXPECT_TRUE(Find().empty());
+  EXPECT_TRUE(Find().empty());
+  EXPECT_EQ(Calls().size(), 2);
+}
+
+// The GUI thread may ask while a catalog load is still testing on another.
+TEST_F(SystemPython, SecondThreadWaitsForTheResult) {
+  const auto python = AddPython(kOnPath, IsSlow);
+  AddPython(kTools, FailsMigen);
+  fs::path first;
+  std::thread thread([&] { first = Find(); });
+  while (Calls().empty())
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  EXPECT_EQ(Find(), python);
+  thread.join();
+  EXPECT_EQ(first, python);
+  EXPECT_EQ(Calls().size(), 1);
+}
+
+// /usr/bin/python3 opens an install dialog when the developer tools are
+// missing, unless DEVELOPER_DIR names a directory that does not exist.
+TEST_F(SystemPython, WrapperCannotOpenTheInstallDialog) {
+  AddPython(kOnPath, Works);
+  Find();
+  ASSERT_EQ(Calls().size(), 1);
+  EXPECT_EQ(Calls().front().rfind("/nonexistent|", 0), 0);
+}
+
+TEST_F(SystemPython, StubOnPathIsReplacedByTheRealOne) {
+  fs::create_directories(m_root / "path");
+  fs::create_symlink("/usr/bin/python3", m_root / kOnPath);
+  const auto python = AddPython(kTools, Works);
+  EXPECT_EQ(Find(), python);
+}
+
+TEST_F(SystemPython, MigenIsNotNeededWithoutTheBundledPackages) {
+  fs::remove_all(m_root / "envs");
+  const auto python = AddPython(kOnPath, FailsMigen);
+  EXPECT_EQ(Find(), python);
+}
+#endif  // __APPLE__
 
 TEST(IPGenerate, CheckAllIPPath) {
   IPCatalog* ipCat = new IPCatalog();
