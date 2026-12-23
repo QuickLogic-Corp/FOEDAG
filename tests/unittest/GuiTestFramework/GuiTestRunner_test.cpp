@@ -450,12 +450,6 @@ TEST(GuiTestCommands, RightClickRequestsContextMenu) {
   Tcl_DeleteInterp(interp);
 }
 
-// The script view grays finished commands, highlights running ones (all lines
-// of a command that spans several), marks the next one, lists each line's
-// screenshots, and is no test target.
-// gui_select refuses a -column that is not a column number.
-// A tree item is clicked as a user can: its parents expanded with their
-// arrows, and the view scrolled to it, before it is selected.
 // A desktop may relabel a standard button, as GNOME does Discard.
 TEST(GuiTestCommands, AStandardDialogButtonIsFoundByItsQtName) {
   QMessageBox box{QMessageBox::Warning, "Warning", "Discard the changes?",
@@ -472,6 +466,8 @@ TEST(GuiTestCommands, AStandardDialogButtonIsFoundByItsQtName) {
   Tcl_DeleteInterp(interp);
 }
 
+// A tree item is clicked as a user can: its parents expanded with their
+// arrows, and the view scrolled to it, before it is selected.
 TEST(GuiTestCommands, ATreeItemMustBeExpandedAndScrolledToFirst) {
   QTreeWidget tree;
   tree.setObjectName("rtlTree");
@@ -614,6 +610,7 @@ TEST(GuiTestCommands, ACheckClickFailsWhenTheStateDoesNotChange) {
   Tcl_DeleteInterp(interp);
 }
 
+// gui_select refuses a -column that is not a column number.
 TEST(GuiTestCommands, SelectRefusesABadColumn) {
   Tcl_Interp *interp = Tcl_CreateInterp();
   registerGuiTestCommands(interp);
@@ -758,6 +755,9 @@ TEST(GuiTestCommandsDeathTest, DialogOpeningDuringGuiDialogIsAnsweredFirst) {
       testing::ExitedWithCode(0), "PASS: ");
 }
 
+// The script view grays finished commands, highlights running ones (all lines
+// of a command that spans several), marks the next one, lists each line's
+// screenshots, and is no test target.
 TEST(GuiTestScriptView, ShowsProgressByCommand) {
   const QVector<GuiTestScriptView::Span> commands{
       {2, 1}, {4, 2}, {6, 1}, {7, 1}};
