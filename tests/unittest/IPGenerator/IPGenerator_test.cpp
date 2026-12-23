@@ -26,6 +26,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <vector>
 
 #include <filesystem>
+#include <fstream>
 
 #include "Compiler/Compiler.h"
 #include "IPGenerate/IPCatalogBuilder.h"
@@ -202,6 +203,38 @@ TEST(IPGenerate, PreviewIsKeptApartFromInstances) {
   EXPECT_EQ(ipGen->IPInstances().front(), fifo_a);
   EXPECT_EQ(ipGen->PreviewInstance(), opened);
 }
+
+#ifdef __APPLE__
+// A Python other than the bundled 3.8 cannot start with its PYTHONHOME.
+TEST(IPGenerate, SystemPythonDoesNotGetBundledPythonHome) {
+  namespace fs = std::filesystem;
+  const fs::path install = fs::temp_directory_path() / "ipgen_python_env_test";
+  fs::remove_all(install);
+  const fs::path sitePackages =
+      install / "envs" / "litex" / "lib" / "python3.8" / "site-packages";
+  fs::create_directories(sitePackages);
+  fs::create_directories(install / "envs" / "python3.8");
+  // The prebuilt litex environment ships a Linux binary here.
+  const fs::path python = install / "envs" / "litex" / "bin" / "python";
+  fs::create_directories(python.parent_path());
+  std::ofstream(python, std::ios::binary) << "\x7f" << "ELF";
+  fs::permissions(python, fs::perms::owner_all);
+
+  Compiler compiler;
+  IPCatalog catalog;
+  IPGenerator generator(install, &catalog, &compiler);
+  ASSERT_EQ(generator.environment().count("PYTHONHOME"), 1);
+  generator.setupPythonFallback();
+
+  const auto& env = generator.environment();
+  EXPECT_EQ(env.count("PYTHONHOME"), 0);
+  ASSERT_EQ(env.count("PYTHONPATH"), 1);
+  EXPECT_EQ(env.at("PYTHONPATH")
+                .rfind(fs::weakly_canonical(sitePackages).string(), 0),
+            0);
+  fs::remove_all(install);
+}
+#endif  // __APPLE__
 
 TEST(IPGenerate, CheckAllIPPath) {
   IPCatalog* ipCat = new IPCatalog();

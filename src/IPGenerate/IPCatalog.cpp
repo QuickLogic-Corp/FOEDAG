@@ -380,6 +380,21 @@ std::filesystem::path IPCatalog::getPythonPath(const std::filesystem::path& envs
         s_pythonPath = candidate;
       }
     }
+#ifdef __APPLE__
+    // The bundled macOS Python 3.8 is x86-64, so having the file is not
+    // enough: without Rosetta 2 it does not run.
+    if (s_pythonPath.empty()) {
+      const auto bundled = searchPath / "bin" / "python3.8";
+      std::ostringstream sink;
+      if (FileUtils::FileExists(bundled) &&
+          FileUtils::ExecuteSystemCommand(
+              bundled.string(), {"-c", "import litex, migen"}, &sink,
+              {{"PYTHONHOME", (envsPath / "python3.8").string()}}, 30000)
+                  .code == 0) {
+        s_pythonPath = bundled;
+      }
+    }
+#endif
   }
   return s_pythonPath;
 }
