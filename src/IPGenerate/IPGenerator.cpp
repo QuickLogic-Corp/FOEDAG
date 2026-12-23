@@ -949,8 +949,10 @@ bool IPGenerator::RegisterCommands(TclInterpreter* interp, bool batchMode) {
   auto remove_ip = [](void* clientData, Tcl_Interp* interp, int argc,
                       const char* argv[]) -> int {
     IPGenerator* generator = (IPGenerator*)clientData;
-    if (argc > 1) {
-      generator->RemoveIPInstance(argv[1]);
+    if (argc > 1 && !generator->RemoveIPInstance(argv[1])) {
+      generator->GetCompiler()->ErrorMessage(
+          "remove_ip: no IP instance named '" + std::string(argv[1]) + "'");
+      return TCL_ERROR;
     }
 
     return TCL_OK;
@@ -960,8 +962,10 @@ bool IPGenerator::RegisterCommands(TclInterpreter* interp, bool batchMode) {
   auto delete_ip = [](void* clientData, Tcl_Interp* interp, int argc,
                       const char* argv[]) -> int {
     IPGenerator* generator = (IPGenerator*)clientData;
-    if (argc > 1) {
-      generator->DeleteIPInstance(argv[1]);
+    if (argc > 1 && !generator->DeleteIPInstance(argv[1])) {
+      generator->GetCompiler()->ErrorMessage(
+          "delete_ip: no IP instance named '" + std::string(argv[1]) + "'");
+      return TCL_ERROR;
     }
 
     return TCL_OK;
@@ -1301,8 +1305,11 @@ void IPGenerator::RemoveIPInstance(IPInstance* instance) {
   }
 }
 
-void IPGenerator::RemoveIPInstance(const std::string& moduleName) {
-  RemoveIPInstance(GetIPInstance(moduleName));
+bool IPGenerator::RemoveIPInstance(const std::string& moduleName) {
+  IPInstance* instance = GetIPInstance(moduleName);
+  if (!instance) return false;
+  RemoveIPInstance(instance);
+  return true;
 }
 
 void IPGenerator::DeleteIPInstance(IPInstance* instance) {
@@ -1321,8 +1328,11 @@ void IPGenerator::DeleteIPInstance(IPInstance* instance) {
   RemoveIPInstance(instance);
 }
 
-void IPGenerator::DeleteIPInstance(const std::string& moduleName) {
-  DeleteIPInstance(GetIPInstance(moduleName));
+bool IPGenerator::DeleteIPInstance(const std::string& moduleName) {
+  IPInstance* instance = GetIPInstance(moduleName);
+  if (!instance) return false;
+  DeleteIPInstance(instance);
+  return true;
 }
 
 bool IPGenerator::Generate() {

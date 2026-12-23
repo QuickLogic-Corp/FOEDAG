@@ -195,9 +195,10 @@ class IPGenerator {
   FOEDAG::Value* GetCatalogParam(IPInstance* instance,
                                  const std::string& paramName);
   void RemoveIPInstance(IPInstance* instance);
-  void RemoveIPInstance(const std::string& moduleName);
+  // The overloads taking a name return false if no instance has it.
+  bool RemoveIPInstance(const std::string& moduleName);
   void DeleteIPInstance(IPInstance* instance);
-  void DeleteIPInstance(const std::string& moduleName);
+  bool DeleteIPInstance(const std::string& moduleName);
   void ResetIPList() {
     m_instances.erase(m_instances.begin(), m_instances.end());
   }
