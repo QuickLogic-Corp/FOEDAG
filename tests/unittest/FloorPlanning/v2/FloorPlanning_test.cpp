@@ -16,6 +16,7 @@
 #include <QPoint>
 #include <QApplication>
 #include <QItemSelectionModel>
+#include <QLabel>
 #include <QLineEdit>
 #include <QSplitter>
 #include <QToolBar>
@@ -3592,4 +3593,88 @@ TEST(PointAnimation, WithoutAnimationsTheSameTargetMovesTheViewAgain)
     qApp->setProperty("disableAnimations", before);
     ASSERT_EQ(moved.count(), 2);
     EXPECT_EQ(moved.at(1).at(0).toPointF(), QPointF(5, 5));
+}
+
+namespace {
+
+// The Name cell of `name` in the partitions table, or null.
+QTableWidgetItem* partitionNameCell(QTableWidget* table, const QString& name)
+{
+    const QList<QTableWidgetItem*> hits = table->findItems(name, Qt::MatchExactly);
+    return hits.isEmpty() ? nullptr : hits.first();
+}
+
+// Renames as an edit in the table does, and returns the warning it showed, if any.
+QString renamePartition(QTableWidget* table, const QString& from, const QString& to)
+{
+    QString warning;
+    QTimer::singleShot(0, [&warning]() {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            warning = box->text();
+            box->close();
+        }
+    });
+    QTableWidgetItem* cell = partitionNameCell(table, from);
+    EXPECT_NE(cell, nullptr) << "no partition " << from.toStdString();
+    if (cell) cell->setText(to);
+    qApp->processEvents();
+    return warning;
+}
+
+}  // namespace
+
+TEST(FloorplanPartitionName, AnEmptyOrBlankNameIsRefused)
+{
+    fp_v2::FloorPlanningWidget panel(QStringLiteral("name-test"));
+    prepare(panel, 1366);
+    panel.findChild<fp_v2::DeviceGridWidget*>()->createNewPartition("p1");
+    auto* list = panel.findChild<fp_v2::PartitionsListWidget*>();
+    auto* table = list->findChild<QTableWidget*>();
+    QSignalSpy renamed(list, &fp_v2::PartitionsListWidget::partitionRenamed);
+
+    for (const QString& blank : {QString{}, QString("   ")}) {
+        EXPECT_EQ(renamePartition(table, "p1", blank), "");
+        EXPECT_NE(partitionNameCell(table, "p1"), nullptr)
+            << "'" << blank.toStdString() << "' replaced the name";
+    }
+    EXPECT_EQ(renamed.count(), 0);
+}
+
+TEST(FloorplanPartitionName, TheHeadingShowsTheNewName)
+{
+    fp_v2::FloorPlanningWidget panel(QStringLiteral("name-test"));
+    prepare(panel, 1366);
+    panel.findChild<fp_v2::DeviceGridWidget*>()->createNewPartition("p1");
+    auto* table = panel.findChild<fp_v2::PartitionsListWidget*>()->findChild<QTableWidget*>();
+    auto* heading = panel.findChild<QLabel*>("fpPartitionRtlHeading");
+    ASSERT_NE(heading, nullptr);
+    ASSERT_TRUE(heading->text().contains("p1")) << heading->text().toStdString();
+
+    EXPECT_EQ(renamePartition(table, "p1", "p_core"), "");
+    EXPECT_TRUE(heading->text().contains("p_core")) << heading->text().toStdString();
+    EXPECT_FALSE(heading->text().contains("p1")) << heading->text().toStdString();
+}
+
+// The names in use follow each rename: the new name is taken, the old one is free.
+TEST(FloorplanPartitionName, ARenameTakesTheNewNameAndFreesTheOldOne)
+{
+    fp_v2::FloorPlanningWidget panel(QStringLiteral("name-test"));
+    prepare(panel, 1366);
+    auto* grid = panel.findChild<fp_v2::DeviceGridWidget*>();
+    grid->createNewPartition("p1");
+    grid->createNewPartition("p2");
+    auto* table = panel.findChild<fp_v2::PartitionsListWidget*>()->findChild<QTableWidget*>();
+
+    EXPECT_TRUE(renamePartition(table, "p2", "p1").contains("already in use"));
+    EXPECT_NE(partitionNameCell(table, "p2"), nullptr);
+
+    EXPECT_EQ(renamePartition(table, "p1", "p_a"), "");
+    EXPECT_TRUE(renamePartition(table, "p2", "p_a").contains("already in use"))
+        << "a second partition took the renamed one's new name";
+    EXPECT_NE(partitionNameCell(table, "p2"), nullptr);
+
+    EXPECT_EQ(renamePartition(table, "p2", "p1"), "") << "the old name is free again";
+    EXPECT_NE(partitionNameCell(table, "p_a"), nullptr);
+    EXPECT_NE(partitionNameCell(table, "p1"), nullptr);
+    EXPECT_EQ(partitionNameCell(table, "p2"), nullptr);
 }
